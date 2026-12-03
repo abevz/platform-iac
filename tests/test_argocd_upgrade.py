@@ -30,7 +30,7 @@ def fixture(name="argocd-repo-server"):
     }.get(name, name)
     image = old["dex_image"] if main_name == "dex" else old["image"]
     if main_name == "redis":
-        image = "public.ecr.aws/docker/library/redis:8.2.3-alpine"
+        image = old["redis_image"]
     spec = {
         "nodeSelector": {"node-role.kubernetes.io/control-plane": ""},
         "containers": [
@@ -131,6 +131,21 @@ class UpgradeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             UPGRADE.argocd_bootstrap_manifest(invalid, RELEASES, "v3.4.10")
 
+    def test_v36_preserves_the_independently_reviewed_redis_pin(self):
+        before = fixture("argocd-redis")
+        pinned = RELEASES["v3.6.3"]["redis_image"]
+        plan_v36 = plan(before, "v3.6.3")
+        upgraded = jsonpatch.apply_patch(before, plan_v36)
+        spec = upgraded["spec"]["template"]["spec"]
+        self.assertEqual(spec["containers"][1]["image"], pinned)
+        self.assertEqual(spec["initContainers"][0]["image"], RELEASES["v3.6.3"]["image"])
+        resources = [fixture(name) for name in UPGRADE.WORKLOADS]
+        redis = next(x for x in resources if x["metadata"]["name"] == "argocd-redis")
+        redis["spec"]["template"]["spec"]["containers"][1]["image"] = RELEASES["v3.6.3"]["redis_bootstrap_image"]
+        result = UPGRADE.argocd_bootstrap_manifest(resources, RELEASES, "v3.6.3")
+        redis = next(x for x in result if x["metadata"]["name"] == "argocd-redis")
+        self.assertEqual(redis["spec"]["template"]["spec"]["containers"][1]["image"], pinned)
+
     def test_bootstrap_gate_rejects_existing_partial_installation(self):
         tasks = yaml.safe_load((ROLE / "tasks/present.yml").read_text())
         gate = next(
@@ -191,6 +206,21 @@ class UpgradeTests(unittest.TestCase):
                         before["spec"]["template"]["spec"]["containers"],
                         after["spec"]["template"]["spec"]["containers"],
                     )
+
+    def test_existing_redis_is_pinned_without_changing_its_init_container(self):
+        before = fixture("argocd-redis")
+        spec = before["spec"]["template"]["spec"]
+        spec["containers"][1]["image"] = UPGRADE.REDIS_BASELINE_IMAGE
+        spec["initContainers"][0]["image"] = RELEASES["v3.4.10"]["image"]
+        patch = plan(before)
+        changes = [op["path"] for op in patch if op["op"] == "replace"]
+        self.assertEqual(changes, ["/spec/template/spec/containers/1/image"])
+        after = jsonpatch.apply_patch(before, patch)
+        self.assertEqual(
+            after["spec"]["template"]["spec"]["containers"][1]["image"],
+            RELEASES["v3.4.10"]["redis_image"],
+        )
+        self.assertEqual(plan(after), [])
 
     def test_existing_unpinned_tags_are_replaced_with_reviewed_digests(self):
         before = fixture("argocd-dex-server")
@@ -282,13 +312,66 @@ class UpgradeTests(unittest.TestCase):
             jsonpatch.apply_patch(after, plan(after, "v3.4.2")), before
         )
 
+    def test_server_network_policy_replaces_ingress_with_one_gateway_peer(self):
+        template = (ROLE / "tasks/main.yml").read_text()
+        variables = {
+            **DEFAULTS,
+            "argocd_server_ingress_gateway_app": "istio-ingressgateway-next",
+        }
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        tasks = yaml.safe_load(env.from_string(template).render(**variables))
+        task = next(item for item in tasks if "kubernetes.core.k8s" in item)
+        args = task["kubernetes.core.k8s"]
+
+        self.assertIn("argocd_server_network_policy", task["tags"])
+        self.assertEqual(task["when"], "addon_state == 'present'")
+        self.assertEqual(args["state"], "present")
+        self.assertEqual(args["merge_type"], ["merge"])
+        self.assertEqual(
+            args["definition"],
+            {
+                "apiVersion": "networking.k8s.io/v1",
+                "kind": "NetworkPolicy",
+                "metadata": {
+                    "name": "argocd-server-network-policy",
+                    "namespace": "argocd",
+                },
+                "spec": {
+                    "podSelector": {
+                        "matchLabels": {"app.kubernetes.io/name": "argocd-server"}
+                    },
+                    "policyTypes": ["Ingress"],
+                    "ingress": [
+                        {
+                            "from": [
+                                {
+                                    "namespaceSelector": {
+                                        "matchLabels": {
+                                            "kubernetes.io/metadata.name": "istio-system"
+                                        }
+                                    },
+                                    "podSelector": {
+                                        "matchLabels": {
+                                            "app": "istio-ingressgateway-next",
+                                            "istio": "ingressgateway",
+                                        }
+                                    },
+                                }
+                            ],
+                            "ports": [{"protocol": "TCP", "port": 8080}],
+                        }
+                    ],
+                },
+            },
+        )
+
     def test_empty_requested_version_uses_default_and_url_tracks_it(self):
         tasks = yaml.safe_load((ROLE / "tasks/present.yml").read_text())
         expression = tasks[0]["ansible.builtin.set_fact"][
             "argocd_target_version"
         ]
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
-        for requested, expected in [("", "v3.4.10"), ("v3.4.2", "v3.4.2")]:
+        for requested, expected in [("", "v3.6.3"), ("v3.4.2", "v3.4.2")]:
             target = env.from_string(expression).render(
                 requested_version=requested, **DEFAULTS
             )

@@ -105,5 +105,12 @@ variable "vm_started" {
 variable "vm_dns_server" {
   description = "DNS server IP address (Pi-hole)"
   type        = string
-  default     = "<PIHOLE-IP>"
+  nullable    = false
+  validation {
+    condition = anytrue([
+      for subnet in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] :
+      try(cidrcontains(subnet, var.vm_dns_server), false)
+    ])
+    error_message = "vm_dns_server must be a private IPv4 resolver address. Set it in an untracked tfvars file."
+  }
 }

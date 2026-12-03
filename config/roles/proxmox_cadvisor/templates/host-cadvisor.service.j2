@@ -12,6 +12,7 @@ ExecStart=/usr/bin/docker run --rm --name {{ proxmox_cadvisor_service_name }} \
   --volume /var/run:/var/run:ro \
   --volume /sys:/sys:ro \
   --volume /var/lib/docker/:/var/lib/docker:ro \
+  --env CADVISOR_HEALTHCHECK_URL=http://{{ proxmox_cadvisor_listen_ip }}:{{ proxmox_cadvisor_port }}/healthz \
   {{ proxmox_cadvisor_image }} \
   --listen_ip={{ proxmox_cadvisor_listen_ip }} \
   --port={{ proxmox_cadvisor_port }} \

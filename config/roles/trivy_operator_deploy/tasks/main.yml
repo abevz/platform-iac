@@ -47,6 +47,7 @@
     state: present
     wait: true
     values:
+      excludeNamespaces: "{{ trivy_op_exclude_namespaces }}"
       # The chart applies this selector to both the operator and Trivy server.
       nodeSelector: "{{ trivy_op_control_node_selector }}"
       resources:
@@ -57,6 +58,8 @@
           memory: "{{ trivy_op_operator_memory_limit }}"
       # Enable configuration scanning (important for CKS)
       trivy:
+        image:
+          tag: "{{ trivy_op_image_tag }}"
         ignoreUnfixed: true
         # Rebuild the server cache on restart; no default StorageClass is required.
         storageClassEnabled: false
@@ -76,6 +79,7 @@
             cpu: 500m
             memory: "{{ trivy_op_scan_memory_limit }}"
       operator:
+        infraAssessmentScannerEnabled: false
         builtInTrivyServer: "{{ trivy_op_builtin_server }}"
         scanJobsConcurrentLimit: "{{ trivy_op_scan_jobs_concurrent_limit }}"
         scanJobTTL: "{{ trivy_op_scan_job_ttl }}"

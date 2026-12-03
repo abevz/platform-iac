@@ -34,8 +34,15 @@ variable "proxmox_ssh_port" {
 
 # Existing Raspberry Pi settings
 variable "pi_ip" {
-  type    = string
-  default = "<PIHOLE-IP>"
+  type     = string
+  nullable = false
+  validation {
+    condition = anytrue([
+      for subnet in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] :
+      try(cidrcontains(subnet, var.pi_ip), false)
+    ])
+    error_message = "pi_ip must be a private IPv4 resolver address. Set it in an untracked tfvars file."
+  }
 }
 variable "pi_user" {
   type    = string

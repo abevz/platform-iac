@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: istio-ingressgateway-1-32-0
+  namespace: istio-system
+spec:
+  type: ClusterIP
+  selector:
+    app: istio-ingressgateway-1-32-0
+    istio: ingressgateway
+  ports:
+  - name: status-port
+    port: 15021
+    targetPort: 15021
+  - name: http2
+    port: 80
+    targetPort: 8080
+  - name: https
+    port: 443
+    targetPort: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: istio-ingressgateway-1-32-0
+  namespace: istio-system
+  labels:
+    app: istio-ingressgateway-1-32-0
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: istio-ingressgateway-1-32-0
+      istio: ingressgateway
+  template:
+    metadata:
+      labels:
+        app: istio-ingressgateway-1-32-0
+        istio: ingressgateway
+        istio.io/rev: 1-32-0
+        sidecar.istio.io/inject: 'true'
+      annotations:
+        inject.istio.io/templates: gateway
+        prometheus.io/path: /stats/prometheus
+        prometheus.io/port: '15020'
+        prometheus.io/scrape: 'true'
+    spec:
+      serviceAccountName: istio-ingressgateway-service-account
+      containers:
+      - name: istio-proxy
+        image: docker.io/istio/proxyv2@sha256:ad94413f622a84d3c7c4b398f0571df0450d36eab3f57c1793c7dbaa2d8a9f76
+        ports:
+        - name: status-port
+          containerPort: 15021
+        - name: http2
+          containerPort: 8080
+        - name: https
+          containerPort: 8443
+        readinessProbe:
+          httpGet:
+            path: /healthz/ready
+            port: 15021
+          periodSeconds: 2
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: '2'
+            memory: 1024Mi

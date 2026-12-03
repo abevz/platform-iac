@@ -63,6 +63,9 @@ resource "proxmox_virtual_environment_vm" "proxy_vm" {
     type = "serial0"
   }
   initialization {
+    dns {
+      servers = [var.vm_dns_server]
+    }
     ip_config {
       ipv4 {
         address = "${var.vm_ip_address}/${var.ip_prefix_length}"

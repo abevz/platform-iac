@@ -87,13 +87,14 @@ variable "worker_count" {
 }
 
 # --- VM Specifications ---
+# Leave API/etcd headroom for addon CRD upgrades.
 variable "cp_cores" {
   type    = number
-  default = 2
+  default = 4
 }
 variable "cp_memory" {
   type    = number
-  default = 4096
+  default = 8192
 }
 variable "cp_disk_size" {
   type    = number
@@ -158,7 +159,14 @@ variable "vm_started" {
 variable "vm_dns_server" {
   description = "DNS server IP for VMs (e.g. Pi-hole)"
   type        = string
-  default     = "<PIHOLE-IP>"
+  nullable    = false
+  validation {
+    condition = anytrue([
+      for subnet in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] :
+      try(cidrcontains(subnet, var.vm_dns_server), false)
+    ])
+    error_message = "vm_dns_server must be a private IPv4 resolver address. Set it in an untracked tfvars file."
+  }
 }
 
 # --- Optional GPU worker (PCI passthrough) ---

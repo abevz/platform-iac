@@ -1,0 +1,7 @@
+---
+lab_dns_interface: eth0
+lab_dns_netplan_path: /etc/netplan/50-cloud-init.yaml
+lab_dns_resolved_path: /etc/systemd/resolved.conf.d/99-lab-dns.conf
+lab_dns_kube_context: lab-cluster
+lab_dns_internal_probe: s3.rustfs.example.com
+lab_dns_external_probe: example.org

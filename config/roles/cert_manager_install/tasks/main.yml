@@ -4,7 +4,11 @@
 - name: Set target cert-manager version
   ansible.builtin.set_fact:
     cert_manager_target_version: >-
-      {{ requested_version | default(cert_manager_version) }}
+      {{ requested_version | default(cert_manager_version, true) }}
+
+- name: Check compatibility and the incremental upgrade path
+  ansible.builtin.include_tasks: preflight.yml
+  when: addon_state == 'present'
 
 - name: Add cert-manager repository (Jetstack)
   kubernetes.core.helm_repository:
@@ -18,16 +22,18 @@
     chart_ref: jetstack/cert-manager
     release_namespace: "{{ cert_manager_namespace }}"
     create_namespace: "{{ addon_state == 'present' }}"
-    version: "{{ cert_manager_target_version }}"
+    chart_version: "{{ cert_manager_target_version }}"
     state: "{{ addon_state }}"
     wait: yes
     timeout: 5m
     set_values:
-      - value: installCRDs=true
+      - value: installCRDs=false
+      - value: crds.enabled=true
       - value: global.leaderElection.namespace={{ cert_manager_namespace }}
       # --enable-gateway-api requires gateway.networking.k8s.io CRDs; omit unless Gateway API is installed
 
 - name: Manage Cloudflare API secret
+  no_log: true
   kubernetes.core.k8s:
     state: "{{ addon_state }}"
     definition:

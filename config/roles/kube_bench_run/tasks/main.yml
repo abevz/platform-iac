@@ -1,85 +1,126 @@
-# config/roles/kube_bench_run/tasks/main.yml
-# /config/roles/kube_bench_run/tasks/main.yml
 ---
-- name: Set target kube-bench version
-  ansible.builtin.set_fact:
-    kube_bench_target_version: >-
-      {{ requested_version | default(kube_bench_version) }}
+- name: Discover cluster nodes
+  kubernetes.core.k8s_info:
+    context: "{{ kube_bench_context }}"
+    api_version: v1
+    kind: Node
+  register: kube_bench_nodes
 
-- name: Create/Remove kube-bench namespace
+- name: Verify every node is supported by the pinned image
+  ansible.builtin.assert:
+    that:
+      - kube_bench_nodes.resources | length > 0
+      - kube_bench_nodes.resources | map(attribute='status.nodeInfo.operatingSystem') | unique | list == ['linux']
+      - kube_bench_nodes.resources | map(attribute='status.nodeInfo.architecture') | unique | list == ['amd64']
+
+- name: Ensure the local report root exists
+  ansible.builtin.file:
+    path: "{{ kube_bench_report_root }}"
+    state: directory
+    mode: '0700'
+
+- name: Allocate a private local report directory for this run
+  ansible.builtin.tempfile:
+    state: directory
+    path: "{{ kube_bench_report_root }}"
+    prefix: kube-bench-
+  register: kube_bench_report
+
+- name: Show the local report directory
+  ansible.builtin.debug:
+    var: kube_bench_report.path
+
+- name: Ensure the kube-bench namespace exists
   kubernetes.core.k8s:
-    name: "{{ kube_bench_namespace }}"
+    context: "{{ kube_bench_context }}"
     api_version: v1
     kind: Namespace
-    state: "{{ addon_state }}"
+    name: "{{ kube_bench_namespace }}"
+    state: present
 
-- name: Create/Remove Kube-bench Job
+- name: Submit one CIS Job per node
   kubernetes.core.k8s:
-    state: "{{ addon_state }}"
-    definition:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: kube-bench
-        namespace: "{{ kube_bench_namespace }}"
-      spec:
-        template:
-          spec:
-            hostPID: true
-            nodeSelector:
-              kubernetes.io/os: linux
-            tolerations:
-            - key: node-role.kubernetes.io/master
-              operator: Exists
-              effect: NoSchedule
-            - key: node-role.kubernetes.io/control-plane
-              operator: Exists
-              effect: NoSchedule
-            containers:
-            - name: kube-bench
-              image: "aquasec/kube-bench:{{ kube_bench_target_version }}"
-              command: ["kube-bench"]
-              args: ["--benchmark", "{{ kube_bench_cis_benchmark }}"]
-              volumeMounts:
-              - { name: var-lib-etcd, mountPath: /var/lib/etcd, readOnly: true }
-              - { name: var-lib-kubelet, mountPath: /var/lib/kubelet, readOnly: true }
-              - { name: var-lib-kube-scheduler, mountPath: /var/lib/kube-scheduler, readOnly: true }
-              - { name: var-lib-kube-controller-manager, mountPath: /var/lib/kube-controller-manager, readOnly: true }
-              - { name: etc-systemd, mountPath: /etc/systemd, readOnly: true }
-              - { name: lib-systemd, mountPath: /lib/systemd/, readOnly: true }
-              - { name: srv-kubernetes, mountPath: /srv/kubernetes/, readOnly: true }
-              - { name: etc-kubernetes, mountPath: /etc/kubernetes, readOnly: true }
-              - { name: usr-bin, mountPath: /usr/local/mount-from-host/bin, readOnly: true }
-              - { name: etc-cni-netd, mountPath: /etc/cni/net.d/, readOnly: true }
-              - { name: opt-cni-bin, mountPath: /opt/cni/bin/, readOnly: true }
-            restartPolicy: Never
-            volumes:
-            - { name: var-lib-etcd, hostPath: { path: "/var/lib/etcd" } }
-            - { name: var-lib-kubelet, hostPath: { path: "/var/lib/kubelet" } }
-            - { name: var-lib-kube-scheduler, hostPath: { path: "/var/lib/kube-scheduler" } }
-            - { name: var-lib-kube-controller-manager, hostPath: { path: "/var/lib/kube-controller-manager" } }
-            - { name: etc-systemd, hostPath: { path: "/etc/systemd" } }
-            - { name: lib-systemd, hostPath: { path: "/lib/systemd" } }
-            - { name: srv-kubernetes, hostPath: { path: "/srv/kubernetes" } }
-            - { name: etc-kubernetes, hostPath: { path: "/etc/kubernetes" } }
-            - { name: usr-bin, hostPath: { path: "/usr/bin" } }
-            - { name: etc-cni-netd, hostPath: { path: "/etc/cni/net.d/" } }
-            - { name: opt-cni-bin, hostPath: { path: "/opt/cni/bin/" } }
-  register: kube_bench_job_result
-  when: addon_state == "present" # Jobs are usually created, not deleted
+    context: "{{ kube_bench_context }}"
+    state: present
+    definition: "{{ lookup('ansible.builtin.template', 'job.yml.j2') | from_yaml }}"
+  vars:
+    kube_bench_job_name: "{{ kube_bench_report.path | basename | replace('_', '-') | lower }}-{{ kube_bench_node_index }}"
+    kube_bench_control_plane: "{{ 'node-role.kubernetes.io/control-plane' in item.metadata.labels }}"
+  loop: "{{ kube_bench_nodes.resources }}"
+  loop_control:
+    index_var: kube_bench_node_index
+    label: "{{ item.metadata.name }}"
+  register: kube_bench_jobs
 
-- name: Wait for kube-bench job completion
-  ansible.builtin.shell: kubectl wait --for=condition=complete job/kube-bench -n {{ kube_bench_namespace }} --timeout=300s
+- name: Wait for each CIS Job and retain its outcome
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --context
+      - "{{ kube_bench_context }}"
+      - -n
+      - "{{ kube_bench_namespace }}"
+      - wait
+      - --for=condition=complete
+      - --timeout=6m
+      - "job/{{ item.result.metadata.name }}"
   changed_when: false
-  when: kube_bench_job_result.changed
+  failed_when: false
+  loop: "{{ kube_bench_jobs.results }}"
+  loop_control:
+    label: "{{ item.item.metadata.name }}"
+  register: kube_bench_wait
 
-- name: Display Kube-bench results
-  ansible.builtin.shell: kubectl logs job/kube-bench -n {{ kube_bench_namespace }}
+- name: Collect kube-bench logs for every node
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --context
+      - "{{ kube_bench_context }}"
+      - -n
+      - "{{ kube_bench_namespace }}"
+      - --request-timeout=20s
+      - logs
+      - "job/{{ item.result.metadata.name }}"
+  changed_when: false
+  failed_when: false
+  no_log: true
+  loop: "{{ kube_bench_jobs.results }}"
   register: kube_bench_logs
-  changed_when: false
-  when: kube_bench_job_result.changed
 
-- name: Display Kube-bench log
-  ansible.builtin.debug:
-    msg: "{{ kube_bench_logs.stdout_lines }}"
-  when: kube_bench_job_result.changed
+- name: Save node reports locally
+  ansible.builtin.copy:
+    content: "{{ kube_bench_payload_lines | first | from_json | to_json }}"
+    dest: "{{ kube_bench_report.path }}/{{ item.item.item.metadata.name }}.json"
+    mode: '0600'
+  no_log: true
+  loop: "{{ kube_bench_logs.results }}"
+  vars:
+    # kubectl logs interleaves kube-bench stderr warnings with its JSON stdout.
+    kube_bench_payload_lines: >-
+      {{ item.stdout_lines | select('match', '^[{]"Controls":') | list }}
+  when: item.rc == 0 and kube_bench_payload_lines | length == 1
+
+- name: Require a completed Job for every node
+  ansible.builtin.assert:
+    that: item.rc == 0
+    fail_msg: "Job {{ item.item.result.metadata.name }} did not complete: {{ item.stderr }}"
+  loop: "{{ kube_bench_wait.results }}"
+  loop_control:
+    label: "{{ item.item.item.metadata.name }}"
+
+- name: Require a nonempty JSON report for every node
+  no_log: true
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - kube_bench_payload_lines | length == 1
+      - (kube_bench_payload_lines | first | from_json).Controls | length > 0
+    fail_msg: "Missing or invalid JSON for {{ item.item.item.metadata.name }}"
+    quiet: true
+  vars:
+    kube_bench_payload_lines: >-
+      {{ item.stdout_lines | select('match', '^[{]"Controls":') | list }}
+  loop: "{{ kube_bench_logs.results }}"
+  loop_control:
+    label: "{{ item.item.item.metadata.name }}"

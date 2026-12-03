@@ -7,12 +7,14 @@
       - falco_alertmanager_cluster | length > 0
     fail_msg: Configure the internal Alertmanager URL and cluster label for Falco.
   when: addon_state == 'present'
+  tags: [falco_helm]
 
 - name: Add Falco Helm repository
   kubernetes.core.helm_repository:
     name: falcosecurity
     repo_url: "{{ falco_helm_repo_url }}"
     state: present
+  tags: [falco_helm]
 
 - name: Install/Remove Falco (Helm)
   kubernetes.core.helm:
@@ -26,6 +28,7 @@
     values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
     wait: yes
     timeout: 5m
+  tags: [falco_helm]
 
 - name: Install/Remove Falco custom rules
   kubernetes.core.k8s:

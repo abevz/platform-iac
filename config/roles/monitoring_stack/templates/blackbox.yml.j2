@@ -7,3 +7,29 @@ modules:
       preferred_ip_protocol: ip4
       valid_status_codes: [200, 301, 302]
       fail_if_ssl: false
+  # /v1/sys/health?standbyok=true: 200 = unsealed (active or standby),
+  # 503 = sealed, 501 = not initialized. Only 200 counts as healthy.
+  vault_health:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+  tls_handshake:
+    prober: tcp
+    timeout: 10s
+    tcp:
+      preferred_ip_protocol: ip4
+      tls: true
+      tls_config:
+        min_version: TLS12
+  proxmox_tls_handshake:
+    prober: tcp
+    timeout: 10s
+    tcp:
+      preferred_ip_protocol: ip4
+      tls: true
+      tls_config:
+        min_version: TLS12
+        server_name: "lab-host.{{ monitoring_domain_resolved }}"

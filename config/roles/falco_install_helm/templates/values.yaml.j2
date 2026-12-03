@@ -1,5 +1,8 @@
 # /config/roles/falco_install_helm/templates/values.yaml.j2
 ---
+image:
+  tag: "{{ falco_image_tag }}"
+
 driver:
   kind: modern_ebpf
 
@@ -30,6 +33,31 @@ falco:
   http_output:
     enabled: true
     url: "http://{{ falco_helm_release_name }}-falcosidekick:2801/"
+
+customRules:
+  tflint-ci-exception.yaml: |-
+    # Owner: platform-iac CI. Runtime/cached TFLint plugins during image transition.
+    - rule: Drop and execute new binary in container
+      exceptions:
+        - name: gitlab_ci_tflint_plugins
+          fields: [k8s.ns.name, proc.exe]
+          comps: [=, startswith]
+          values:
+            - [gitlab-runner, /root/.tflint.d/plugins/]
+      override:
+        exceptions: append
+
+  nvidia-ctk-ldconfig-exception.yaml: |-
+    # Owner: platform-iac. NVIDIA Container Toolkit hook re-runs ldconfig from a runc memfd clone at GPU container start.
+    - rule: Fileless execution via memfd_create
+      exceptions:
+        - name: nvidia_ctk_ldconfig
+          fields: [proc.exepath, proc.pname]
+          comps: [=, =]
+          values:
+            - [memfd:runc_cloned:ldconfig, nvidia-ctk]
+      override:
+        exceptions: append
 
 falcosidekick:
   enabled: true

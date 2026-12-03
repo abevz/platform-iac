@@ -1,0 +1,6 @@
+**
+!.pre-commit-config.yaml
+!config/requirements.yml
+!tools/ci/install-tools.py
+!tools/ci/requirements.txt
+!tools/ci/toolchain.json

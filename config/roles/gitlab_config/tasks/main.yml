@@ -1,4 +1,25 @@
 ---
+- name: Read installed GitLab package version
+  ansible.builtin.package_facts:
+    manager: apt
+  tags: always
+
+- name: Verify the GitLab package pin before changing configuration
+  ansible.builtin.import_tasks: package_version.yml
+  tags: always
+
+- name: Install one approved GitLab package only when explicitly requested
+  ansible.builtin.apt:
+    name: "{{ gitlab_package_name }}={{ gitlab_package_version }}"
+    state: present
+    only_upgrade: true
+    allow_downgrade: false
+    update_cache: false
+  when: gitlab_package_upgrade_enabled | bool
+  tags:
+    - always
+    - gitlab_package
+
 - name: Configure gitaly allowAnySHA1InWant for ArgoCD compatibility
   ansible.builtin.blockinfile:
     path: "{{ gitlab_rb_path }}"

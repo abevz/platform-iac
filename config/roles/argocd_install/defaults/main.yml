@@ -1,20 +1,36 @@
 ---
-argocd_version: "v3.4.10"
+argocd_version: "v3.6.3"
 argocd_namespace: "argocd"
-# Argo CD 3.4 is tested upstream on Kubernetes 1.32 through 1.35.
-# An operator must explicitly accept the compatibility gap on newer clusters.
+argocd_server_ingress_namespace: "istio-system"
+argocd_server_ingress_gateway_app: "istio-ingressgateway-1-32-0"
+argocd_server_ingress_gateway_istio_label: "ingressgateway"
+# An operator must explicitly accept any gap in the selected release matrix.
 argocd_allow_untested_kubernetes: false
 argocd_rollout_timeout: 600
 
 # Pins are linux/amd64 manifests; add a reviewed release before changing versions.
 argocd_releases:
   v3.4.2:
+    kubernetes_min_minor: 32
+    kubernetes_max_minor: 35
     manifest_sha256: "69114b8c9eb48a1d08598e6f654a0869b10ae902456ea4b70796cb563760f5ec"
     image: "quay.io/argoproj/argocd:v3.4.2@sha256:a8679d1bbf7679ad27bf39fadbd30e486f59446eadd4f5c2c11ce6a41053a216"
+    redis_image: &redis_image "public.ecr.aws/docker/library/redis:8.2.11-alpine@sha256:a18fce2f705d9782ccf6968f8dd94fa04566ff97e10a8d322ad72645243e4c0c"
     dex_image: "ghcr.io/dexidp/dex:v2.45.0@sha256:8a9281c3a115180415b0726ca160e38fc40f9284bc9a2d1032c839a3a934695c"
   v3.4.10:
+    kubernetes_min_minor: 32
+    kubernetes_max_minor: 35
     manifest_sha256: "91293faf35225426664c753d1e6c5b6728d501b2eb17624a86744ad1dde4d881"
     image: "quay.io/argoproj/argocd:v3.4.10@sha256:b44dd2b7c3f46d12adcce1d8efba5d708fbee049672829a26ccba682b3eabb67"
+    redis_image: *redis_image
+    dex_image: "ghcr.io/dexidp/dex:v2.46.0@sha256:fd4ab5d117005b927433133f1d7db7cc30fbb537c377912b75b349edff47df01"
+  v3.6.3:
+    kubernetes_min_minor: 34
+    kubernetes_max_minor: 37
+    manifest_sha256: "22b404352546b3bd000cd8354de793e8ca748fc8f3b2798cefe397dc4cafef27"
+    image: "quay.io/argoproj/argocd:v3.6.3@sha256:2d1a0b9389ad3a74283b2ac56bc5b3fb0803173512a2481970ca879844271ebd"
+    redis_image: *redis_image
+    redis_bootstrap_image: "public.ecr.aws/docker/library/redis:8.10.1-alpine"
     dex_image: "ghcr.io/dexidp/dex:v2.46.0@sha256:fd4ab5d117005b927433133f1d7db7cc30fbb537c377912b75b349edff47df01"
 
 argocd_install_url: "https://raw.githubusercontent.com/argoproj/argo-cd/{{ argocd_target_version }}/manifests/install.yaml"

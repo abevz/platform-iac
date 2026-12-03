@@ -5,7 +5,87 @@ RCLONE_SOURCE="{{ rustfs_backup_rclone_source }}"
 RCLONE_TARGET="{{ rustfs_backup_rclone_target }}"
 RCLONE_CONFIG="{{ rustfs_backup_rclone_config_file }}"
 
+{% raw %}
 log() { echo "[$(date --iso-8601=seconds)] rustfs-backup: $*"; }
+
+retain_etcd_snapshots() {
+  local mode=$1
+  local prefix=vault-backups/etcd/lab-cluster
+  local source="${RCLONE_SOURCE}$prefix" target="${RCLONE_TARGET}$prefix"
+  local cutoff listing remote archive modtime timestamp latest=
+  local source_hash target_hash
+  local -a candidates=()
+  local -A seen=()
+  local LC_ALL=C
+  local name_pattern='^etcd-[0-9]{8}T[0-9]{15}Z[.]snap[.]age$'
+
+  cutoff=$(date -u -d '14 days ago' +%Y%m%dT%H%M%S%NZ)
+  log "etcd retention $mode: cutoff $cutoff"
+
+  # List both stores before any delete so a failed listing or ambiguous name
+  # leaves both copies untouched. RustFS goes first to avoid copying old files back.
+  for remote in "$source" "$target"; do
+    listing=$(rclone --config "$RCLONE_CONFIG" lsjson "$remote" \
+      --files-only --max-depth 1 --include '/etcd-*.snap.age' |
+      jq -r --arg pattern "$name_pattern" \
+        '.[] | select(.Name | test($pattern)) | [.Name, .ModTime] | @tsv')
+    while IFS=$'\t' read -r archive modtime; do
+      [[ -n "$archive" ]] || continue
+      if [[ -v 'seen[$remote/$archive]' ]]; then
+        log "Ambiguous etcd object: $remote/$archive"
+        return 1
+      fi
+      seen["$remote/$archive"]=1
+      timestamp=${archive#etcd-}
+      timestamp=${timestamp%.snap.age}
+      modtime=$(date -u -d "${modtime:?missing object modification time}" +%Y%m%dT%H%M%S%NZ)
+      if [[ "$timestamp" < "$cutoff" && "$modtime" < "$cutoff" ]]; then
+        candidates+=("$remote/$archive")
+        log "etcd retention candidate: $remote/$archive"
+      elif [[ "$remote" == "$source" && "$timestamp" > "$cutoff" && "$archive" > "$latest" ]]; then
+        latest=$archive
+      fi
+    done <<< "$listing"
+  done
+
+  log "etcd retention $mode: ${#candidates[@]} candidate(s)"
+  [[ "$mode" == apply ]] || return 0
+  if [[ -z "$latest" ]]; then
+    if (( ${#candidates[@]} == 0 )); then
+      return 0
+    fi
+    log "Pruning stopped: no RustFS snapshot inside the retention window"
+    return 1
+  fi
+
+  source_hash=$(rclone --config "$RCLONE_CONFIG" cat "$source/$latest" | sha256sum)
+  target_hash=$(rclone --config "$RCLONE_CONFIG" cat "$target/$latest" | sha256sum)
+  if [[ "$source_hash" != "$target_hash" ]]; then
+    log "Pruning stopped: SHA-256 mismatch for $latest"
+    return 1
+  fi
+  log "Verified RustFS and Drive snapshot: $latest SHA-256 ${source_hash%% *}"
+
+  local object
+  for object in "${candidates[@]}"; do
+    rclone --config "$RCLONE_CONFIG" deletefile "$object"
+    log "Pruned etcd snapshot: $object"
+  done
+}
+
+if [[ ${1:-} == --etcd-retention-dry-run && $# == 1 ]]; then
+  if [[ "$RCLONE_SOURCE" != *: || "$RCLONE_TARGET" != *: ]]; then
+    log "etcd retention requires bucket-root remotes"
+    exit 1
+  fi
+  retain_etcd_snapshots dry-run
+  exit 0
+fi
+
+if (( $# != 0 )); then
+  log "Usage: ${0##*/} [--etcd-retention-dry-run]"
+  exit 2
+fi
 
 log "Starting RustFS → GDrive encrypted sync"
 log "Source: ${RCLONE_SOURCE}  Target: ${RCLONE_TARGET}"
@@ -21,3 +101,8 @@ rclone copy \
   "${RCLONE_TARGET}"
 
 log "RustFS sync completed"
+
+if [[ "$RCLONE_SOURCE" == *: && "$RCLONE_TARGET" == *: ]]; then
+  retain_etcd_snapshots apply
+fi
+{% endraw %}

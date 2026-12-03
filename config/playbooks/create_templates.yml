@@ -1,7 +1,7 @@
 # config/playbooks/create_templates.yml
 ---
 - name: Build Proxmox Cloud-Init Templates
-  hosts: proxmox_nodes
+  hosts: proxmox_nodes:ungrouped
   become: yes # Root on Proxmox required for qm commands
   gather_facts: no
 
@@ -9,6 +9,6 @@
     - role: proxmox_template_builder
       vars:
         # Variables can be overridden here for different distributions
-        template_vmid: 9013
-        template_name: "debian-13-generic-template"
+        template_vmid: 9014
+        template_name: "debian-13-hardened-20261031"
         force_recreate: false

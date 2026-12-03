@@ -1,0 +1,9 @@
+---
+etcd_snapshot_tools_version: "3.7.0"
+etcd_snapshot_tools_arch:
+  x86_64: amd64
+  aarch64: arm64
+etcd_snapshot_tools_sha256:
+  amd64: b05cb07f5686dab8f9cdab89986b44f0dd24aaf5c627176aff325e21fa56f9f0
+  arm64: e61a0954fe6a3003ee20f45e773e12e15c58323ea485deb8a55d065170cdafe8
+etcd_snapshot_directory: /var/backups/etcd

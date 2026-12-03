@@ -1,0 +1,129 @@
+---
+- name: Pilot disabling unused RPC portmapper on nginx-proxy
+  hosts: all
+  become: true
+  any_errors_fatal: true
+  vars:
+    rpcbind_rollback_active: "{{ rpcbind_rollback | default(false) | bool }}"
+    rpcbind_units: [rpcbind.socket, rpcbind.service]
+  tasks:
+    - name: Require the audited single nginx proxy
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - ansible_facts.hostname == 'nginx-proxy'
+          - ansible_facts.distribution == 'Ubuntu'
+
+    - name: Check for configured or mounted NFS filesystems
+      ansible.builtin.command:
+        argv: [findmnt, "{{ item }}", -rn, -t, 'nfs,nfs4', -o, SOURCE,TARGET]
+      loop: [--fstab, --kernel]
+      register: rpcbind_nfs
+      changed_when: false
+      check_mode: false
+      failed_when: rpcbind_nfs.rc != 1 or rpcbind_nfs.stdout | length > 0
+      when: not rpcbind_rollback_active
+
+    - name: Check systemd mount units and autofs configuration for NFS consumers
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mounts=$(systemctl list-unit-files --type=mount --no-legend --no-pager)
+        while read -r unit _; do
+          [ -n "$unit" ] || continue
+          type=$(systemctl show --property=Type --value -- "$unit")
+          source=$(systemctl show --property=What --value -- "$unit")
+          case "$type" in
+            nfs|nfs4) printf 'NFS mount unit: %s\n' "$unit" >&2; exit 1 ;;
+          esac
+          case "$source" in
+            *:/*) printf 'Remote mount unit: %s\n' "$unit" >&2; exit 1 ;;
+          esac
+        done <<< "$mounts"
+
+        load_state=$(systemctl show --property=LoadState --value autofs.service)
+        if [[ "$load_state" != not-found || -e /etc/auto.master || -e /etc/auto.master.d ]]; then
+          printf 'Autofs configuration requires a separate dependency audit.\n' >&2
+          exit 1
+        fi
+
+        shopt -s nullglob
+        for config in /etc/exports /etc/exports.d/*.exports; do
+          [ -f "$config" ] || continue
+          entries=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$config")
+          if [ -n "$entries" ]; then
+            printf 'NFS exports are configured in %s.\n' "$config" >&2
+            exit 1
+          fi
+        done
+      args:
+        executable: /bin/bash
+      environment:
+        LC_ALL: C
+      changed_when: false
+      check_mode: false
+      when: not rpcbind_rollback_active
+
+    - name: Require both units enabled and active before the pilot
+      ansible.builtin.command:
+        argv: [systemctl, show, --property=ActiveState, --property=UnitFileState, "{{ item }}"]
+      loop: "{{ rpcbind_units }}"
+      register: rpcbind_original_state
+      changed_when: false
+      check_mode: false
+      failed_when: >-
+        rpcbind_original_state.rc != 0 or
+        'ActiveState=active' not in rpcbind_original_state.stdout_lines or
+        'UnitFileState=enabled' not in rpcbind_original_state.stdout_lines
+      when: not rpcbind_rollback_active
+
+    - name: Confirm portmapper is the only RPC program before disabling
+      ansible.builtin.command:
+        argv: [rpcinfo, -p, 127.0.0.1]
+      register: rpcbind_programs
+      changed_when: false
+      check_mode: false
+      vars:
+        rpcbind_ids: "{{ rpcbind_programs.stdout | regex_findall('(?m)^[ ]*([0-9]+) ') | unique | list }}"
+      failed_when: >-
+        rpcbind_programs.rc != 0 or rpcbind_ids != ['100000']
+      when: not rpcbind_rollback_active
+
+    - name: Block socket activation and stop both units
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        masked: true
+        state: stopped
+      loop: "{{ rpcbind_units }}"
+      when: not rpcbind_rollback_active
+
+    - name: Unmask and start both originally active units during rollback
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        masked: false
+        state: started
+      loop: "{{ rpcbind_units }}"
+      when: rpcbind_rollback_active
+
+    - name: Verify both units returned to the enabled and active baseline
+      ansible.builtin.command:
+        argv: [systemctl, show, --property=ActiveState, --property=UnitFileState, "{{ item }}"]
+      loop: "{{ rpcbind_units }}"
+      register: rpcbind_restored_state
+      changed_when: false
+      failed_when: >-
+        rpcbind_restored_state.rc != 0 or
+        'ActiveState=active' not in rpcbind_restored_state.stdout_lines or
+        'UnitFileState=enabled' not in rpcbind_restored_state.stdout_lines
+      when:
+        - rpcbind_rollback_active
+        - not ansible_check_mode
+
+    - name: Verify the local TCP and UDP portmapper sockets are closed
+      ansible.builtin.command:
+        argv: [ss, -H, -lntu, 'sport = :111']
+      register: rpcbind_listener
+      changed_when: false
+      failed_when: rpcbind_listener.rc != 0 or rpcbind_listener.stdout | length > 0
+      when:
+        - not rpcbind_rollback_active
+        - not ansible_check_mode

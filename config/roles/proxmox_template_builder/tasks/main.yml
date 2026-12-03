@@ -6,16 +6,139 @@
   failed_when: false
   changed_when: false
 
-- name: Remove old template if force_recreate=true
+- name: Check for linked clones referencing base-{{ template_vmid }}-disk- before destroy
+  ansible.builtin.shell: |
+    set -euo pipefail
+    clones=""
+    for vmid in $(qm list | awk 'NR>1 {print $1}' | grep -vx '{{ template_vmid }}' || true); do
+      if qm config "$vmid" | grep -q 'base-{{ template_vmid }}-disk-'; then
+        clones="${clones} ${vmid}"
+      fi
+    done
+    if [ -n "$clones" ]; then
+      echo "Refusing to destroy template {{ template_vmid }}: linked clones exist on VMIDs:${clones}" >&2
+      exit 1
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false
+  when: vm_status.rc == 0 and force_recreate | bool
+
+- name: Remove old template if force_recreate=true and no linked clones exist
   ansible.builtin.command: "qm destroy {{ template_vmid }} --purge"
   when: vm_status.rc == 0 and force_recreate | bool
   register: vm_destroyed
+
+- name: Check if virt-customize (libguestfs-tools) is installed on Proxmox host
+  ansible.builtin.command: dpkg-query -W -f='${Status} ${Version}\n' libguestfs-tools
+  register: libguestfs_check
+  failed_when: false
+  changed_when: false
+  when: vm_status.rc != 0 or force_recreate | bool
+
+- name: Install libguestfs-tools on Proxmox host if missing
+  ansible.builtin.apt:
+    name: libguestfs-tools
+    state: present
+  when:
+    - vm_status.rc != 0 or force_recreate | bool
+    - libguestfs_check.rc != 0 or 'install ok installed' not in libguestfs_check.stdout
+
+- name: Report libguestfs-tools status on Proxmox host
+  ansible.builtin.debug:
+    msg: >-
+      libguestfs-tools status on host: {{
+        libguestfs_check.stdout | trim
+        if (libguestfs_check.rc == 0 and 'install ok installed' in libguestfs_check.stdout)
+        else 'installed during playbook run'
+      }}
+  when: vm_status.rc != 0 or force_recreate | bool
+
+- name: Download SHA512SUMS for Debian Cloud Image
+  ansible.builtin.get_url:
+    url: "{{ template_checksums_url }}"
+    dest: "/tmp/SHA512SUMS-{{ template_vmid }}"
+    mode: "0644"
+    force: true
+  when: vm_status.rc != 0 or force_recreate | bool
 
 - name: Download Cloud Image ({{ template_image_filename }})
   ansible.builtin.get_url:
     url: "{{ template_image_url }}"
     dest: "/tmp/{{ template_image_filename }}"
     mode: "0644"
+    force: true
+  when: vm_status.rc != 0 or force_recreate | bool
+
+- name: Verify SHA-512 checksum of {{ template_image_filename }}
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cd /tmp
+    grep " {{ template_image_filename }}$" "/tmp/SHA512SUMS-{{ template_vmid }}" | sha512sum -c -
+  args:
+    executable: /bin/bash
+  changed_when: false
+  when: vm_status.rc != 0 or force_recreate | bool
+
+- name: Customize and harden cloud image via virt-customize
+  ansible.builtin.command:
+    argv:
+      - virt-customize
+      - -a
+      - "/tmp/{{ template_image_filename }}"
+      - --network
+      - --run-command
+      - >-
+        export DEBIAN_FRONTEND=noninteractive &&
+        rm -f /etc/resolv.conf &&
+        printf 'nameserver 192.0.2.1\nnameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf &&
+        chmod 0644 /etc/resolv.conf &&
+        apt-get update &&
+        apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade &&
+        apt-get install -y --no-install-recommends qemu-guest-agent unattended-upgrades ca-certificates &&
+        kver="$(dpkg-query -W -f='${Version}\n' 'linux-image-[0-9]*' | sort -V | tail -n1)" &&
+        echo "Highest installed kernel package version: ${kver}" &&
+        test -n "${kver}" &&
+        dpkg --compare-versions "${kver}" ge "{{ template_min_kernel_version }}" &&
+        update-grub
+      - --run-command
+      - >-
+        mkdir -p /etc/systemd/system/qemu-guest-agent.service.d /etc/systemd/system/ssh.service.d &&
+        printf '[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/qemu-guest-agent.service.d/install.conf &&
+        printf '[Service]\nExecStartPre=/usr/bin/ssh-keygen -A\n' > /etc/systemd/system/ssh.service.d/hostkeys.conf &&
+        systemctl enable qemu-guest-agent.service unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer
+      - --run-command
+      - >-
+        printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n'
+        > /etc/apt/apt.conf.d/20auto-upgrades &&
+        chmod 0644 /etc/apt/apt.conf.d/20auto-upgrades &&
+        printf '#clear Unattended-Upgrade::Origins-Pattern;\nUnattended-Upgrade::Origins-Pattern {\n        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";\n};\n'
+        > /etc/apt/apt.conf.d/52unattended-upgrades-security-only &&
+        chmod 0644 /etc/apt/apt.conf.d/52unattended-upgrades-security-only
+      - --run-command
+      - >-
+        mkdir -p /etc/ssh/sshd_config.d /etc/cloud/cloud.cfg.d /etc/sysctl.d &&
+        printf 'PasswordAuthentication no\nPermitRootLogin no\nKbdInteractiveAuthentication no\n'
+        > /etc/ssh/sshd_config.d/00-hardened.conf &&
+        chmod 0644 /etc/ssh/sshd_config.d/00-hardened.conf &&
+        cp /etc/ssh/sshd_config.d/00-hardened.conf /etc/ssh/sshd_config.d/99-hardened.conf &&
+        chmod 0644 /etc/ssh/sshd_config.d/99-hardened.conf &&
+        printf 'ssh_pwauth: false\ndisable_root: true\nssh_deletekeys: true\n'
+        > /etc/cloud/cloud.cfg.d/99-hardened-ssh.cfg &&
+        chmod 0644 /etc/cloud/cloud.cfg.d/99-hardened-ssh.cfg &&
+        printf '# MPTCP is not used in this lab: keep it disabled\nnet.mptcp.enabled = 0\n'
+        > /etc/sysctl.d/99-disable-mptcp.conf &&
+        chmod 0644 /etc/sysctl.d/99-disable-mptcp.conf
+      - --run-command
+      - >-
+        apt-get clean &&
+        rm -rf /var/lib/apt/lists/* &&
+        cloud-init clean --logs || true &&
+        ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf &&
+        truncate -s 0 /etc/machine-id &&
+        rm -f /var/lib/dbus/machine-id &&
+        ln -s /etc/machine-id /var/lib/dbus/machine-id &&
+        rm -f /etc/ssh/ssh_host_*
   when: vm_status.rc != 0 or force_recreate | bool
 
 - name: Create base VM
@@ -24,6 +147,9 @@
     --name "{{ template_name }}"
     --memory {{ template_memory }}
     --cores {{ template_cores }}
+    --cpu {{ template_cpu }}
+    --agent 1
+    --scsihw virtio-scsi-single
     --net0 virtio,bridge={{ template_bridge }}
   when: vm_status.rc != 0 or force_recreate | bool
 
@@ -33,10 +159,10 @@
   register: import_disk
   when: vm_status.rc != 0 or force_recreate | bool
 
-- name: Configure disk and controller (VirtIO SCSI)
+- name: Configure disk and controller (VirtIO SCSI single)
   ansible.builtin.command: >
     qm set {{ template_vmid }}
-    --scsihw virtio-scsi-pci
+    --scsihw virtio-scsi-single
     --scsi0 {{ template_storage }}:vm-{{ template_vmid }}-disk-0
   when: import_disk.changed
 
@@ -61,7 +187,10 @@
   ansible.builtin.command: "qm template {{ template_vmid }}"
   when: vm_status.rc != 0 or force_recreate | bool
 
-- name: Clean up temporary file
+- name: Clean up temporary files
   ansible.builtin.file:
-    path: "/tmp/{{ template_image_filename }}"
+    path: "{{ item }}"
     state: absent
+  loop:
+    - "/tmp/{{ template_image_filename }}"
+    - "/tmp/SHA512SUMS-{{ template_vmid }}"

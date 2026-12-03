@@ -86,6 +86,9 @@ resource "proxmox_virtual_environment_vm" "control_plane" {
 
   # --- FIXED: Static IP ---
   initialization {
+    dns {
+      servers = [var.vm_dns_server]
+    }
     ip_config {
       ipv4 {
         #address = "dhcp"
@@ -147,6 +150,9 @@ resource "proxmox_virtual_environment_vm" "workers" {
 
   # --- FIXED: Static IP ---
   initialization {
+    dns {
+      servers = [var.vm_dns_server]
+    }
     ip_config {
       ipv4 {
         #address = "dhcp"

@@ -1,9 +1,13 @@
 ---
 trivy_op_helm_repo_url: https://aquasecurity.github.io/helm-charts/
 trivy_op_chart_version: "0.36.0"
+trivy_op_image_tag: "0.76.2@sha256:6fa071ef8daa2e58b90cbf1710bedca91adbb3bf98693533226f442035b836a6"
 trivy_op_namespace: trivy-system
 trivy_op_scan_jobs_concurrent_limit: 1
 trivy_op_scan_jobs_in_same_namespace: false
+# Skip namespaces whose pods are short-lived jobs on very large images; scan those images in Harbor.
+# transcribe: ephemeral WhisperX pods (4.4 GB image, scan fails on the cuDNN layer).
+trivy_op_exclude_namespaces: "transcribe"
 # The operator counts retained Jobs against concurrency, so keep this short.
 trivy_op_scan_job_ttl: 2m
 trivy_op_scan_memory_request: "768Mi"

@@ -1,0 +1,6 @@
+---
+- name: Configure etcd snapshot backups on lab-cluster cp-1
+  hosts: lab-cluster-cp-1
+  become: true
+  roles:
+    - role: etcd_snapshot_backup

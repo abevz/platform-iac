@@ -1,7 +1,9 @@
 ---
-- name: Install rclone
+- name: Install RustFS backup tools
   ansible.builtin.apt:
-    name: rclone
+    name:
+      - jq
+      - rclone
     state: present
     update_cache: true
   become: true
@@ -35,6 +37,8 @@
     owner: root
     group: root
     mode: "0750"
+    validate: /bin/bash -n %s
+  tags: [rustfs_backup_script]
   become: true
   when: rustfs_backup_rclone_enabled | bool
 

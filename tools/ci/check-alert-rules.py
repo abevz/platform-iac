@@ -16,6 +16,7 @@ def main():
     cluster = {"name": "dev-lab-cluster", "api_server": "192.0.2.200",
                "vault_k8s_role": "prometheus-external", "node_ips": ["192.0.2.200"]}
     variables["monitoring_proxmox_cadvisor_port_resolved"] = 8080
+    variables["monitoring_vault_agent_vault_addr_resolved"] = "https://vault.example.test"
     template = jinja2.Environment(undefined=jinja2.StrictUndefined,
                                   trim_blocks=True).from_string(
         (role / "templates/alerts.yml.j2").read_text())
@@ -25,7 +26,8 @@ def main():
                                         ("empty", [], True),
                                         ("disabled", [], False)]:
             variables.update(monitoring_k8s_clusters=clusters,
-                             monitoring_k8s_security_alerts_enabled=enabled)
+                             monitoring_k8s_security_alerts_enabled=enabled,
+                             monitoring_vault_agent_enabled=enabled)
             rules = path / f"{name}.rules.yml"
             rules.write_text(template.render(variables))
             subprocess.run(["promtool", "check", "rules", str(rules)], check=True)
