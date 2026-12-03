@@ -1,6 +1,20 @@
-# config/roles/kube_bench_run/defaults/main.yml
-# /config/roles/kube_bench_run/defaults/main.yml
 ---
-kube_bench_version: "v0.12.0"
-kube_bench_namespace: "kube-bench"
-kube_bench_cis_benchmark: "cis-1.7"
+kube_bench_context: lab-cluster
+kube_bench_namespace: kube-bench
+kube_bench_report_root: "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/state/kube-bench"
+kube_bench_image: docker.io/aquasec/kube-bench:v0.16.0@sha256:d2e6f685f16cf71228630305d7d69b1fe0c6cbf42a3275cdfc8a55f5f925bbee
+# v0.16.0 maps Kubernetes 1.34 to cis-1.12, its closest mapping to Kubernetes 1.37.
+kube_bench_cis_benchmark: cis-1.12
+kube_bench_host_mounts:
+  - {name: var-lib-cni, path: /var/lib/cni}
+  - {name: var-lib-etcd, path: /var/lib/etcd}
+  - {name: var-lib-kubelet, path: /var/lib/kubelet}
+  - {name: var-lib-kube-scheduler, path: /var/lib/kube-scheduler}
+  - {name: var-lib-kube-controller-manager, path: /var/lib/kube-controller-manager}
+  - {name: etc-systemd, path: /etc/systemd}
+  - {name: lib-systemd, path: /lib/systemd}
+  - {name: srv-kubernetes, path: /srv/kubernetes}
+  - {name: etc-kubernetes, path: /etc/kubernetes}
+  - {name: usr-bin, path: /usr/bin, mount: /usr/local/mount-from-host/bin}
+  - {name: etc-cni-netd, path: /etc/cni/net.d}
+  - {name: opt-cni-bin, path: /opt/cni/bin}

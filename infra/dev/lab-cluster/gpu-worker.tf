@@ -92,6 +92,9 @@ resource "proxmox_virtual_environment_vm" "gpu_workers" {
   }
 
   initialization {
+    dns {
+      servers = [var.vm_dns_server]
+    }
     ip_config {
       ipv4 {
         address = "${var.gpu_worker_ips[count.index]}/${var.ip_prefix_length}"

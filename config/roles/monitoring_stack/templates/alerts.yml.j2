@@ -115,23 +115,49 @@ groups:
           summary: Disk usage critical
           description: Disk usage is above {{ monitoring_alert_thresholds.disk_crit_pct }}%.
 
+{% if monitoring_vault_agent_enabled | default(false) %}
+      - alert: VaultSealedOrUnavailable
+        expr: probe_success{job="vault-health"} == 0 or up{job="vault-health"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Vault is sealed or unavailable
+          description: >-
+            {% raw %}{{ $labels.instance }}{% endraw %} did not return 200 for 2 minutes (503 means sealed).
+            Vault Agent cannot renew Kubernetes scrape tokens; API-proxied scrapes (Trivy, kubelet)
+            start failing with 401 once the current token expires. Unseal Vault.
+
+{% endif %}
+      - alert: InternalTLSProbeFailed
+        expr: probe_success{job=~"blackbox-(internal|proxmox)-tls"} == 0 or up{job=~"blackbox-(internal|proxmox)-tls"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Internal TLS endpoint cannot be verified
+          description: >-
+            {% raw %}{{ $labels.instance }}{% endraw %} failed TLS probing or metric collection.
+
       - alert: CertificateExpiringSoon
-        expr: min((probe_ssl_earliest_cert_expiry - time()) / 86400) < 21
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 21
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: TLS certificate expires soon
-          description: Certificate for one of monitored endpoints expires in less than 21 days.
+          description: >-
+            {% raw %}{{ $labels.instance }}{% endraw %} certificate expires in less than 21 days.
 
       - alert: CertificateExpiringCritical
-        expr: min((probe_ssl_earliest_cert_expiry - time()) / 86400) < 7
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 7
         for: 15m
         labels:
           severity: critical
         annotations:
           summary: TLS certificate expires very soon
-          description: Certificate for one of monitored endpoints expires in less than 7 days.
+          description: >-
+            {% raw %}{{ $labels.instance }}{% endraw %} certificate expires in less than 7 days.
 
 {% if monitoring_k8s_security_alerts_enabled | default(false) %}
   - name: kubernetes-security
@@ -199,7 +225,7 @@ groups:
           description: |-
             {% raw %}{{ $labels.cluster }}: {{ $value }} images with Critical findings.
             Five worst images (deduplicated across workloads):
-            {{ range query (printf "sort_desc(topk(5, max by (image_registry, image_repository, image_tag, image_digest) (trivy_image_vulnerabilities{severity=\"Critical\",cluster=%q}) > 0))" $labels.cluster) }}{{ .Labels.image_registry }}/{{ .Labels.image_repository }}:{{ .Labels.image_tag }} ({{ .Labels.image_digest }}): {{ .Value }} Critical
+            {{ range query (printf "sort_desc(topk(5, max by (image_registry, image_repository, image_tag, image_digest) (trivy_image_vulnerabilities{severity=\"Critical\",cluster=%q}) > 0))" $labels.cluster) }}{{ if match "/" .Labels.image_tag }}{{ .Labels.image_tag }}{{ else }}{{ .Labels.image_registry }}/{{ .Labels.image_repository }}{{ if .Labels.image_tag }}:{{ .Labels.image_tag }}{{ end }}{{ end }} ({{ .Labels.image_digest }}): {{ .Value }} Critical
             {{ end }}{% endraw %}
 
       - alert: TrivyScanJobFailed

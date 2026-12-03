@@ -22,19 +22,20 @@
       - >-
         argocd_allow_untested_kubernetes | bool or
         ((argocd_cluster_version.stdout | from_json).serverVersion.major == '1' and
-         ((argocd_cluster_version.stdout | from_json).serverVersion.minor | int) >= 32 and
-         ((argocd_cluster_version.stdout | from_json).serverVersion.minor | int) <= 35)
+         ((argocd_cluster_version.stdout | from_json).serverVersion.minor | int) >= argocd_releases[argocd_target_version].kubernetes_min_minor and
+         ((argocd_cluster_version.stdout | from_json).serverVersion.minor | int) <= argocd_releases[argocd_target_version].kubernetes_max_minor)
     fail_msg: >-
-      Argo CD 3.4 is tested upstream on Kubernetes 1.32-1.35. Review the
-      compatibility gap before setting argocd_allow_untested_kubernetes=true.
+      Review the selected release Kubernetes matrix before setting
+      argocd_allow_untested_kubernetes=true.
 
-- name: Require digest-pinned Argo CD and Dex images
+- name: Require digest-pinned Argo CD, Dex and Redis images
   ansible.builtin.assert:
     that:
       - argocd_image == argocd_releases[argocd_target_version].image
       - argocd_image is match('quay.io/argoproj/argocd:v[0-9.]+@sha256:[0-9a-f]{64}$')
       - argocd_dex_image == argocd_releases[argocd_target_version].dex_image
       - argocd_dex_image is match('ghcr.io/dexidp/dex:v[0-9.]+@sha256:[0-9a-f]{64}$')
+      - argocd_releases[argocd_target_version].redis_image is match('public[.]ecr[.]aws/docker/library/redis:[0-9.]+-alpine@sha256:[0-9a-f]{64}$')
 
 - name: Read node architectures for the amd64 image pins
   kubernetes.core.k8s_info:
@@ -77,10 +78,8 @@
       Inspect and recover the existing installation before retrying; do not
       reapply upstream ConfigMaps or Secrets over its configuration.
 
-# An existing installation receives only guarded workload patches below.
-# Bootstrap is allowed only when the namespace itself does not exist.
-- name: Bootstrap a new installation
-  when: argocd_existing_controller.resources | length == 0
+- name: Read the verified release manifest when required
+  when: argocd_existing_controller.resources | length == 0 or argocd_target_version == "v3.6.3"
   block:
     - name: Allocate manifest download directory
       ansible.builtin.tempfile:
@@ -103,11 +102,25 @@
       register: argocd_bootstrap_source
       no_log: true
 
+    - name: Parse verified release objects
+      ansible.builtin.set_fact:
+        argocd_install_definition: "{{ argocd_bootstrap_source.content | b64decode | from_yaml_all | reject('none') | list }}"
+      no_log: true
+  always:
+    - name: Remove downloaded manifest directory
+      ansible.builtin.file:
+        path: "{{ argocd_manifest_directory.path }}"
+        state: absent
+      check_mode: false
+      when: argocd_manifest_directory.path is defined
+
+- name: Bootstrap a new installation
+  when: argocd_existing_controller.resources | length == 0
+  block:
     - name: Prepare immutable images before creating any cluster resource
       ansible.builtin.set_fact:
         argocd_bootstrap_definition: >-
-          {{ (argocd_bootstrap_source.content | b64decode | from_yaml_all | list)
-             | argocd_bootstrap_manifest(argocd_releases, argocd_target_version) }}
+          {{ argocd_install_definition | argocd_bootstrap_manifest(argocd_releases, argocd_target_version) }}
       no_log: true
 
     - name: Create Argo CD namespace
@@ -123,13 +136,33 @@
         namespace: "{{ argocd_namespace }}"
         state: present
       no_log: true
-  always:
-    - name: Remove downloaded manifest directory
-      ansible.builtin.file:
-        path: "{{ argocd_manifest_directory.path }}"
-        state: absent
-      check_mode: false
-      when: argocd_manifest_directory.path is defined
+
+- name: Reconcile Argo CD 3.6 prerequisites before updating workloads
+  when:
+    - argocd_existing_controller.resources | length > 0
+    - argocd_target_version == "v3.6.3"
+  vars:
+    argocd_v36_crd_names:
+      - applications.argoproj.io
+      - appprojects.argoproj.io
+      - applicationsets.argoproj.io
+    argocd_v36_crds: >-
+      {{ argocd_install_definition | selectattr('kind', 'equalto', 'CustomResourceDefinition') |
+         selectattr('metadata.name', 'in', argocd_v36_crd_names) | list }}
+    argocd_v36_server_rule:
+      apiGroups: ['*']
+      resources: ['*/finalizers']
+      verbs: [update]
+    argocd_v36_controller_service: >-
+      {{ argocd_install_definition | selectattr('kind', 'equalto', 'Service') |
+         selectattr('metadata.name', 'equalto', 'argocd-application-controller') | list }}
+  block:
+    - name: Apply the approved Argo CD 3.6 prerequisites
+      ansible.builtin.include_tasks: apply_v36_prerequisites.yml
+
+    - name: Verify the applied Argo CD 3.6 prerequisites
+      ansible.builtin.include_tasks: verify_v36_prerequisites.yml
+      when: not ansible_check_mode
 
 - name: Pin images and apply the reviewed repo-server mount change
   ansible.builtin.include_tasks: patch_workload.yml

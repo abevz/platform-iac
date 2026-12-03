@@ -1,0 +1,45 @@
+---
+- name: Require an exact GitLab edition and package version
+  ansible.builtin.assert:
+    that:
+      - gitlab_package_name in ['gitlab-ce', 'gitlab-ee']
+      - gitlab_package_version is match('^[0-9]+\.[0-9]+\.[0-9]+-' ~ gitlab_package_name[-2:] ~ '\.0$')
+    fail_msg: Set an exact GitLab CE or EE package pin, including its edition suffix.
+
+- name: Require one installed GitLab edition
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.packages.get(gitlab_package_name, []) | length == 1
+      - ansible_facts.packages.get('gitlab-ee' if gitlab_package_name == 'gitlab-ce' else 'gitlab-ce', []) | length == 0
+    fail_msg: Exactly one package of the selected GitLab edition must already be installed.
+
+- name: Refuse package drift during ordinary configuration runs
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.packages[gitlab_package_name][0].version == gitlab_package_version
+    fail_msg: >-
+      Installed GitLab must match {{ gitlab_package_name }}={{ gitlab_package_version }}.
+      Ordinary configuration never upgrades GitLab. Use the explicit single-stop
+      upgrade entrypoint only after completing the reviewed preflight gates.
+  when: not (gitlab_package_upgrade_enabled | bool)
+
+- name: Allow only the next approved stop after explicit preflight confirmation
+  ansible.builtin.assert:
+    that:
+      - gitlab_package_upgrade_preflight_confirmed | bool
+      - >-
+        gitlab_package_approved_upgrade_path ==
+        ['18.5.0-ce.0', '18.5.7-ce.0', '18.8.11-ce.0', '18.11.13-ce.0',
+         '19.0.10-ce.0', '19.2.9-ce.0', '19.5.1-ce.0', '19.5.8-ce.0']
+      - ansible_facts.packages[gitlab_package_name][0].version in gitlab_package_approved_upgrade_path
+      - gitlab_package_version in gitlab_package_approved_upgrade_path
+      - >-
+        gitlab_package_approved_upgrade_path.index(gitlab_package_version) ==
+        gitlab_package_approved_upgrade_path.index(ansible_facts.packages[gitlab_package_name][0].version) + 1
+    fail_msg: >-
+      STOP: confirm the reviewed recovery plan, config/secrets/snapshot, disk, idle CI and completed
+      migrations, and request exactly the next owner-approved version.
+      Skips, downgrades and versions outside the approved route are forbidden.
+  when:
+    - gitlab_package_upgrade_enabled | bool
+    - ansible_facts.packages[gitlab_package_name][0].version != gitlab_package_version

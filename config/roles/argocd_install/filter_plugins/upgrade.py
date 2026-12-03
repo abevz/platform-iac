@@ -20,7 +20,10 @@ WORKLOADS = {
     ),
     "argocd-redis": (
         "Deployment",
-        {"initContainers": {"secret-init": "image"}},
+        {
+            "containers": {"redis": "redis_image"},
+            "initContainers": {"secret-init": "image"},
+        },
     ),
     "argocd-repo-server": (
         "Deployment",
@@ -38,15 +41,25 @@ WORKLOADS = {
         {"containers": {"argocd-application-controller": "image"}},
     ),
 }
+REDIS_BASELINE_IMAGE = "public.ecr.aws/docker/library/redis:8.2.3-alpine"
+REVIEWED_RELEASES = {"v3.4.2", "v3.4.10", "v3.6.3"}
 PARAMS_MOUNT = {
     "mountPath": "/home/argocd/params",
     "name": "argocd-cmd-params-cm",
 }
 
 
+def _allowed_images(releases, image_key):
+    pinned = {release[image_key] for release in releases.values()}
+    allowed = pinned | {image.split("@", 1)[0] for image in pinned}
+    if image_key == "redis_image":
+        allowed.add(REDIS_BASELINE_IMAGE)
+    return allowed
+
+
 def argocd_image_patch(resource, releases, target_version):
     """Keep configuration intact and reject image/layout drift atomically."""
-    if target_version not in ("v3.4.2", "v3.4.10"):
+    if target_version not in REVIEWED_RELEASES:
         raise ValueError("No reviewed workload patch for this Argo CD version")
     name = resource["metadata"]["name"]
     if name not in WORKLOADS or resource["kind"] != WORKLOADS[name][0]:
@@ -67,8 +80,7 @@ def argocd_image_patch(resource, releases, target_version):
                     "Missing or duplicate expected Argo CD container"
                 )
             index, container = matches[0]
-            allowed = {release[image_key] for release in releases.values()}
-            allowed.update(image.split("@")[0] for image in list(allowed))
+            allowed = _allowed_images(releases, image_key)
             if container["image"] not in allowed:
                 raise ValueError(
                     "Unexpected current image; refresh the reviewed baseline"
@@ -109,7 +121,7 @@ def argocd_image_patch(resource, releases, target_version):
                 "Unexpected params mount; preserve and review the local override"
             )
         mount_path = f"/spec/template/spec/containers/{index}/volumeMounts"
-        if target_version == "v3.4.10" and not matches:
+        if target_version != "v3.4.2" and not matches:
             volumes = [
                 v
                 for v in spec.get("volumes", [])
@@ -154,7 +166,7 @@ def argocd_image_patch(resource, releases, target_version):
 
 def argocd_bootstrap_manifest(documents, releases, target_version):
     """Pin a complete verified upstream manifest before its first apply."""
-    if target_version not in ("v3.4.2", "v3.4.10"):
+    if target_version not in REVIEWED_RELEASES:
         raise ValueError("No reviewed bootstrap for this Argo CD version")
     result = copy.deepcopy(documents)
     seen = set()
@@ -188,8 +200,9 @@ def argocd_bootstrap_manifest(documents, releases, target_version):
                     raise ValueError(
                         "Missing or duplicate bootstrap container"
                     )
-                allowed = {r[image_key] for r in releases.values()}
-                allowed.update(image.split("@")[0] for image in list(allowed))
+                allowed = _allowed_images(releases, image_key)
+                if image_key == "redis_image" and "redis_bootstrap_image" in releases[target_version]:
+                    allowed.add(releases[target_version]["redis_bootstrap_image"])
                 if matches[0]["image"] not in allowed:
                     raise ValueError("Unexpected bootstrap image")
                 matches[0]["image"] = releases[target_version][image_key]

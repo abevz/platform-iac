@@ -237,6 +237,23 @@ scrape_configs:
       - targets: ["{{ monitoring_jenkins_metrics_target_resolved }}"]
 {% endif %}
 
+{% if monitoring_vault_agent_enabled | default(false) %}
+  # Sealed Vault stops Kubernetes token rotation for the API-proxied scrapes.
+  - job_name: vault-health
+    metrics_path: /probe
+    params:
+      module: ["vault_health"]
+    static_configs:
+      - targets: ["{{ monitoring_vault_agent_vault_addr_resolved }}/v1/sys/health?standbyok=true"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+{% endif %}
   - job_name: blackbox-ssl
     metrics_path: /probe
     params:
@@ -250,5 +267,40 @@ scrape_configs:
         target_label: __param_target
       - source_labels: [__param_target]
         target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  - job_name: blackbox-internal-tls
+    metrics_path: /probe
+    params:
+      module: ["tls_handshake"]
+    static_configs:
+      - targets:
+          - "argocd.k8s.{{ monitoring_domain_resolved }}:443"
+          - "auth.{{ monitoring_domain_resolved }}:443"
+          - "s3.rustfs.{{ monitoring_domain_resolved }}:443"
+          - "gitlab.{{ monitoring_domain_resolved }}:443"
+          - "harbor.{{ monitoring_domain_resolved }}:443"
+          - "gq.{{ monitoring_domain_resolved }}:443"
+          - "rustfs.{{ monitoring_domain_resolved }}:443"
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  - job_name: blackbox-proxmox-tls
+    metrics_path: /probe
+    params:
+      module: ["proxmox_tls_handshake"]
+    static_configs:
+      - targets: ["{{ monitoring_proxmox_target_resolved }}:8006"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - target_label: instance
+        replacement: "lab-host.{{ monitoring_domain_resolved }}:8006"
       - target_label: __address__
         replacement: blackbox-exporter:9115

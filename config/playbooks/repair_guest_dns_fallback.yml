@@ -1,0 +1,96 @@
+---
+- name: Remove observed public split-horizon fallback from one lab guest
+  hosts: all
+  become: true
+  any_errors_fatal: true
+  vars:
+    guest_dns_fallback_file: /etc/systemd/resolved.conf.d/dns.conf
+    guest_dns_fallback_rollback_active: "{{ guest_dns_fallback_rollback | default(false) | bool }}"
+    guest_dns_fallback_line: "{{ 'FallbackDNS=1.1.1.1' if guest_dns_fallback_rollback_active else 'FallbackDNS=' }}"
+  tasks:
+    - name: Require only one audited Ubuntu guest
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - ansible_facts.hostname in ['monitoring', 'vault']
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version == '24.04'
+
+    - name: Validate the existing resolved override is a regular root-owned file
+      ansible.builtin.stat:
+        path: "{{ guest_dns_fallback_file }}"
+        follow: false
+      register: guest_dns_fallback_stat
+
+    - name: Require the audited file
+      ansible.builtin.assert:
+        that:
+          - guest_dns_fallback_stat.stat.isreg | default(false)
+          - guest_dns_fallback_stat.stat.uid == 0
+
+    - name: Read current override
+      ansible.builtin.slurp:
+        src: "{{ guest_dns_fallback_file }}"
+      register: guest_dns_fallback_current
+
+    - name: Confirm the fallback is the one audited
+      ansible.builtin.assert:
+        that:
+          - >-
+            (guest_dns_fallback_current.content | b64decode | regex_findall('(?m)^FallbackDNS=.*$'))
+            in [['FallbackDNS=1.1.1.1'], ['FallbackDNS=']]
+
+    - name: Keep the approved resolver and validate resulting runtime
+      block:
+        - name: Replace only the fallback line
+          ansible.builtin.lineinfile:
+            path: "{{ guest_dns_fallback_file }}"
+            regexp: '^FallbackDNS='
+            line: "{{ guest_dns_fallback_line }}"
+            backup: true
+          register: guest_dns_fallback_write
+
+        - name: Reload the resolver configuration
+          ansible.builtin.systemd_service:
+            name: systemd-resolved
+            state: restarted
+          when: (guest_dns_fallback_write.changed or guest_dns_fallback_rollback_active) and not ansible_check_mode
+
+        - name: Verify that the runtime advertises the expected fallback
+          ansible.builtin.command: resolvectl status
+          register: guest_dns_fallback_runtime
+          changed_when: false
+          failed_when: >-
+            guest_dns_fallback_runtime.rc != 0 or
+            (guest_dns_fallback_runtime.stdout | regex_findall('(?m)^ *Fallback DNS Servers: (.+)$'))
+            != (['1.1.1.1'] if guest_dns_fallback_rollback_active else [])
+          when: not ansible_check_mode
+
+        - name: Resolve the internal S3 endpoint
+          ansible.builtin.command:
+            argv: [resolvectl, query, --cache=no, --type=A, s3.rustfs.example.com]
+          register: guest_dns_fallback_query
+          changed_when: false
+          failed_when: guest_dns_fallback_query.rc != 0 or '192.0.2.105' not in guest_dns_fallback_query.stdout.split()
+          when: not ansible_check_mode
+      rescue:
+        - name: Restore resolver configuration on failure
+          ansible.builtin.copy:
+            dest: "{{ guest_dns_fallback_file }}"
+            content: "{{ guest_dns_fallback_current.content | b64decode }}"
+            owner: root
+            group: "{{ guest_dns_fallback_stat.stat.gid }}"
+            mode: "{{ guest_dns_fallback_stat.stat.mode }}"
+          when: guest_dns_fallback_write.changed | default(false) and not guest_dns_fallback_rollback_active
+
+        - name: Reload restored resolver configuration
+          ansible.builtin.systemd_service:
+            name: systemd-resolved
+            state: restarted
+          when: guest_dns_fallback_write.changed | default(false) and not guest_dns_fallback_rollback_active
+
+        - name: Report unsuccessful resolver change
+          ansible.builtin.fail:
+            msg: >-
+              Resolver verification failed. On apply the changed override is restored.
+              On rollback the original fallback remains configured for recovery.

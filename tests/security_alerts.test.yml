@@ -645,3 +645,59 @@ tests:
     exp_samples:
     - labels: ALERTS{alertname="TrivyImageInventoryUnavailable",alertstate="firing",cluster="dev-lab-cluster",job="dev-lab-cluster-kube-state-metrics",source="trivy",severity="warning"}
       value: 1
+
+- name: daily digest renders ordinary tags and full references from digest-pinned images
+  interval: 30s
+  input_series:
+  - series: trivy_image_vulnerabilities{cluster="digest",image_registry="quay.io",image_repository="jetstack/cert-manager-controller",image_tag="v1.16.2",image_digest="sha256:aaa",severity="Critical"}
+    values: 3+0x2
+  - series: trivy_image_vulnerabilities{cluster="digest",image_registry="index.docker.io",image_repository="falcosecurity/falcosidekick",image_tag="docker.io/falcosecurity/falcosidekick:2.35.0",image_digest="sha256:bbb",severity="Critical"}
+    values: 2+0x2
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: TrivyDailyDigest
+    exp_alerts:
+    - exp_labels:
+        cluster: digest
+        source: trivy
+        severity: info
+      exp_annotations:
+        summary: Daily Critical vulnerability digest
+        description: |
+          digest: 2 images with Critical findings.
+          Five worst images (deduplicated across workloads):
+          quay.io/jetstack/cert-manager-controller:v1.16.2 (sha256:aaa): 3 Critical
+          docker.io/falcosecurity/falcosidekick:2.35.0 (sha256:bbb): 2 Critical
+- name: vault sealed alert waits 2m and resolves when unsealed
+  interval: 1m
+  input_series:
+  - series: 'up{job="vault-health",instance="https://vault.example.test/v1/sys/health?standbyok=true"}'
+    values: 1x10
+  - series: 'probe_success{job="vault-health",instance="https://vault.example.test/v1/sys/health?standbyok=true"}'
+    values: 1 0 0 0 1 1 1 1 1 1 1
+  promql_expr_test:
+  - expr: ALERTS{alertname="VaultSealedOrUnavailable",alertstate="firing"}
+    eval_time: 2m
+    exp_samples: []
+  - expr: ALERTS{alertname="VaultSealedOrUnavailable",alertstate="firing"}
+    eval_time: 3m
+    exp_samples:
+    - labels: 'ALERTS{alertname="VaultSealedOrUnavailable",alertstate="firing",instance="https://vault.example.test/v1/sys/health?standbyok=true",job="vault-health",severity="critical"}'
+      value: 1
+  - expr: ALERTS{alertname="VaultSealedOrUnavailable",alertstate="firing"}
+    eval_time: 5m
+    exp_samples: []
+- name: vault alert fires when blackbox exporter itself is down
+  interval: 1m
+  input_series:
+  - series: 'up{job="vault-health",instance="https://vault.example.test/v1/sys/health?standbyok=true"}'
+    values: 0x5
+  promql_expr_test:
+  - expr: ALERTS{alertname="VaultSealedOrUnavailable",alertstate="firing"}
+    eval_time: 1m
+    exp_samples: []
+  - expr: ALERTS{alertname="VaultSealedOrUnavailable",alertstate="firing"}
+    eval_time: 3m
+    exp_samples:
+    - labels: 'ALERTS{alertname="VaultSealedOrUnavailable",alertstate="firing",instance="https://vault.example.test/v1/sys/health?standbyok=true",job="vault-health",severity="critical"}'
+      value: 1

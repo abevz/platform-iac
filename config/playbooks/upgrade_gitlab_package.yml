@@ -1,0 +1,7 @@
+---
+- name: Upgrade one explicitly requested GitLab package stop
+  hosts: gitlab_servers
+  become: true
+  gather_facts: false
+  roles:
+    - role: gitlab_config

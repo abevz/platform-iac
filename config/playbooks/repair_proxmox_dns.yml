@@ -1,0 +1,96 @@
+---
+- name: Restore split-horizon resolution on lab-host Proxmox
+  hosts: proxmox_nodes
+  become: true
+  any_errors_fatal: true
+  vars:
+    proxmox_dns_path: /etc/resolv.conf
+    proxmox_dns_before: ['192.0.2.187', '192.0.2.1']
+    proxmox_dns_after: ['192.0.2.100']
+    proxmox_dns_rollback_active: "{{ proxmox_dns_rollback | default(false) | bool }}"
+  tasks:
+    - name: Require a regular resolver file on the one audited Proxmox node
+      ansible.builtin.stat:
+        path: "{{ proxmox_dns_path }}"
+        follow: false
+      register: proxmox_dns_file
+
+    - name: Verify target and resolver ownership
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - ansible_facts.hostname == 'lab-host'
+          - ansible_facts.distribution == 'Debian'
+          - proxmox_dns_file.stat.isreg
+          - proxmox_dns_file.stat.uid == 0
+          - proxmox_dns_file.stat.mode == '0644'
+
+    - name: Read current resolver configuration
+      ansible.builtin.slurp:
+        src: "{{ proxmox_dns_path }}"
+      register: proxmox_dns_current
+
+    - name: Validate resolver baseline and build the destination
+      vars:
+        proxmox_dns_config: "{{ proxmox_dns_current.content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - >-
+            (proxmox_dns_config | regex_findall('(?m)^nameserver[ ]+([0-9.]+)$'))
+            in [proxmox_dns_before, proxmox_dns_after]
+          - >-
+            (proxmox_dns_config | regex_findall('(?m)^ *nameserver +') | length)
+            == (proxmox_dns_config | regex_findall('(?m)^nameserver[ ]+([0-9.]+)$') | length)
+        fail_msg: Resolver changed since baseline. Review who owns it before replacing nameservers.
+
+    - name: Verify Pi-hole returns the private service address
+      ansible.builtin.command:
+        argv: [dig, '+time=2', '+tries=1', '+short', '@192.0.2.100', s3.rustfs.example.com, A]
+      register: proxmox_dns_query
+      changed_when: false
+      failed_when: "'192.0.2.105' not in proxmox_dns_query.stdout_lines"
+      when: not proxmox_dns_rollback_active
+
+    - name: Update nameservers and validate the resulting host lookup
+      block:
+        - name: Replace nameservers while retaining other resolver directives
+          vars:
+            proxmox_dns_targets: "{{ proxmox_dns_before if proxmox_dns_rollback_active else proxmox_dns_after }}"
+          ansible.builtin.copy:
+            dest: "{{ proxmox_dns_path }}"
+            owner: root
+            group: root
+            mode: '0644'
+            backup: true
+            content: |
+              {{ (proxmox_dns_current.content | b64decode | regex_replace('(?m)^nameserver[^\n]*\n?', '')) | trim }}
+              {% for resolver in proxmox_dns_targets %}
+              nameserver {{ resolver }}
+              {% endfor %}
+          register: proxmox_dns_update
+
+        - name: Verify system DNS is split-horizon and public DNS still works
+          ansible.builtin.command:
+            argv: [getent, ahostsv4, "{{ item.name }}"]
+          register: proxmox_dns_lookup
+          changed_when: false
+          failed_when: proxmox_dns_lookup.rc != 0 or item.answer not in proxmox_dns_lookup.stdout
+          loop:
+            - {name: s3.rustfs.example.com, answer: '192.0.2.105'}
+            - {name: example.org, answer: 'STREAM'}
+          when:
+            - not ansible_check_mode
+            - not proxmox_dns_rollback_active
+      rescue:
+        - name: Restore byte-for-byte original resolver on validation failure
+          ansible.builtin.copy:
+            dest: "{{ proxmox_dns_path }}"
+            owner: root
+            group: root
+            mode: '0644'
+            content: "{{ proxmox_dns_current.content | b64decode }}"
+          when: proxmox_dns_update.changed | default(false)
+
+        - name: Report unsuccessful resolver change
+          ansible.builtin.fail:
+            msg: The resolver change failed and the original configuration was restored if changed.

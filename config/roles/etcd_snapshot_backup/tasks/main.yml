@@ -1,0 +1,98 @@
+---
+- name: Validate etcd backup settings and supported platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == 'Debian'
+      - ansible_facts.architecture in etcd_snapshot_tools_arch
+      - (etcd_backup.s3 | default({})).endpoint | default('') is match('^https://')
+      - (etcd_backup.s3 | default({})).access_key | default('') | length > 0
+      - (etcd_backup.s3 | default({})).secret_key | default('') | length > 0
+      - etcd_backup.age_recipient | default('') is match('^age1[ac-hj-np-z02-9]{58}$')
+    fail_msg: Configure an HTTPS RustFS endpoint, scoped S3 credentials and an age recovery recipient.
+  vars:
+    etcd_backup: "{{ etcd_snapshot_backup | default({}) }}"
+  no_log: true
+
+- name: Install snapshot encryption and transfer clients
+  ansible.builtin.apt:
+    name:
+      - age
+      - rclone
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create private etcd backup and tools directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ etcd_snapshot_directory }}"
+    - /etc/etcd-snapshot-backup
+    - /opt/etcd-snapshot-tools
+
+- name: Download the checksum-pinned etcd tools
+  ansible.builtin.get_url:
+    url: "https://github.com/etcd-io/etcd/releases/download/v{{ etcd_snapshot_tools_version }}/{{ etcd_snapshot_archive }}"
+    dest: "/opt/etcd-snapshot-tools/{{ etcd_snapshot_archive }}"
+    checksum: "sha256:{{ etcd_snapshot_tools_sha256[etcd_snapshot_arch] }}"
+    mode: "0600"
+  vars:
+    etcd_snapshot_arch: "{{ etcd_snapshot_tools_arch[ansible_facts.architecture] }}"
+    etcd_snapshot_archive: "etcd-v{{ etcd_snapshot_tools_version }}-linux-{{ etcd_snapshot_arch }}.tar.gz"
+
+- name: Install etcdctl and etcdutl
+  ansible.builtin.unarchive:
+    src: "/opt/etcd-snapshot-tools/{{ etcd_snapshot_archive }}.tar.gz"
+    dest: /opt/etcd-snapshot-tools
+    remote_src: true
+    include:
+      - "{{ etcd_snapshot_archive }}/etcdctl"
+      - "{{ etcd_snapshot_archive }}/etcdutl"
+    owner: root
+    group: root
+    mode: "0700"
+  vars:
+    etcd_snapshot_arch: "{{ etcd_snapshot_tools_arch[ansible_facts.architecture] }}"
+    etcd_snapshot_archive: "etcd-v{{ etcd_snapshot_tools_version }}-linux-{{ etcd_snapshot_arch }}"
+
+- name: Configure private RustFS credentials
+  ansible.builtin.template:
+    src: rclone.conf.j2
+    dest: /etc/etcd-snapshot-backup/rclone.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: Install etcd snapshot script
+  ansible.builtin.template:
+    src: etcd-snapshot-backup.sh.j2
+    dest: /usr/local/sbin/etcd-snapshot-backup
+    owner: root
+    group: root
+    mode: "0700"
+    validate: /bin/bash -n %s
+
+- name: Install etcd snapshot systemd units
+  ansible.builtin.template:
+    src: "etcd-snapshot-backup.{{ item }}.j2"
+    dest: "/etc/systemd/system/etcd-snapshot-backup.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - service
+    - timer
+  register: etcd_snapshot_units
+
+- name: Enable the daily and boot-time snapshot timer
+  ansible.builtin.systemd_service:
+    name: etcd-snapshot-backup.timer
+    daemon_reload: true
+    enabled: true
+    state: "{{ 'restarted' if etcd_snapshot_units.changed else 'started' }}"

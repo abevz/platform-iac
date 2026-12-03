@@ -1,0 +1,232 @@
+---
+- name: Require one explicit VM and valid IPv4 inputs
+  ansible.builtin.assert:
+    that:
+      - ansible_play_hosts_all | length == 1
+      - lab_dns_resolver is defined
+      - lab_dns_resolver is match('^(10[.]|172[.](1[6-9]|2[0-9]|3[01])[.]|192[.]168[.])')
+      - lab_dns_resolver is match(lab_dns_ipv4_pattern)
+      - lab_dns_internal_answer is defined
+      - lab_dns_internal_answer is match(lab_dns_ipv4_pattern)
+    fail_msg: Limit the play to one VM and supply the private resolver and expected internal IPv4 answer.
+  vars:
+    lab_dns_ipv4_octet: '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+    lab_dns_ipv4_pattern: '^(?:{{ lab_dns_ipv4_octet }}[.]){3}{{ lab_dns_ipv4_octet }}$'
+
+- name: Identify Kubernetes lab nodes by guest hostname
+  ansible.builtin.set_fact:
+    lab_dns_is_kubernetes: "{{ ansible_facts.hostname is match('^lab-cluster-') }}"
+
+- name: Find persisted netplan files
+  ansible.builtin.find:
+    paths: [/etc/netplan, /run/netplan, /lib/netplan]
+    patterns: '*.yaml'
+    file_type: any
+  register: lab_dns_netplan_files
+
+- name: Require the inventoried netplan layout
+  ansible.builtin.assert:
+    that:
+      - lab_dns_netplan_files.files | map(attribute='path') | list == [lab_dns_netplan_path]
+    fail_msg: Review netplan sources manually because this VM has a different layout.
+
+- name: Read the original cloud-init netplan file
+  ansible.builtin.slurp:
+    src: "{{ lab_dns_netplan_path }}"
+  register: lab_dns_netplan_raw
+
+- name: Parse the original netplan file
+  ansible.builtin.set_fact:
+    lab_dns_netplan: "{{ lab_dns_netplan_raw.content | b64decode | from_yaml }}"
+
+- name: Require the inventoried uplink on an Ethernet device
+  ansible.builtin.assert:
+    that:
+      - lab_dns_interface in lab_dns_netplan.network.ethernets
+      - lab_dns_netplan.network.ethernets | length == 1
+
+- name: Read existing uplink configuration
+  ansible.builtin.set_fact:
+    lab_dns_uplink: "{{ lab_dns_netplan.network.ethernets[lab_dns_interface] }}"
+
+- name: Build the uplink DNS configuration
+  ansible.builtin.set_fact:
+    lab_dns_uplink_updated: >-
+      {{
+        lab_dns_uplink
+        | combine({'nameservers': {'addresses': [lab_dns_resolver]}}, recursive=true)
+        | combine(lab_dns_dhcp4, recursive=true)
+        | combine(lab_dns_dhcp6, recursive=true)
+      }}
+  vars:
+    lab_dns_dhcp4: "{{ {'dhcp4-overrides': {'use-dns': false}} if lab_dns_uplink.dhcp4 | default(false) else {} }}"
+    lab_dns_dhcp6: "{{ {'dhcp6-overrides': {'use-dns': false}} if lab_dns_uplink.dhcp6 | default(false) else {} }}"
+
+- name: Read the effective uplink DNS servers
+  ansible.builtin.command:
+    argv: [resolvectl, dns, "{{ lab_dns_interface }}"]
+  register: lab_dns_uplink_runtime
+  changed_when: false
+  check_mode: false
+
+- name: Record whether the uplink configuration needs to be applied
+  ansible.builtin.set_fact:
+    lab_dns_netplan_changed: "{{ lab_dns_uplink_updated != lab_dns_uplink }}"
+    lab_dns_apply_needed: >-
+      {{
+        lab_dns_uplink_updated != lab_dns_uplink
+        or lab_dns_uplink_runtime.stdout.split(':', 1)[1].split() != [lab_dns_resolver]
+      }}
+
+- name: Read current Kubernetes scheduling state
+  ansible.builtin.command:
+    argv: [kubectl, --context, "{{ lab_dns_kube_context }}", get, node, "{{ ansible_facts.hostname }}", -o, json]
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false
+  register: lab_dns_node
+  when: lab_dns_is_kubernetes and lab_dns_apply_needed
+
+- name: Require a Ready and schedulable node before disrupting networking
+  ansible.builtin.assert:
+    that:
+      - not ((lab_dns_node.stdout | from_json).spec.unschedulable | default(false))
+      - (lab_dns_node.stdout | from_json).status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list == ['True']
+    fail_msg: Inspect the node and resolve its readiness or existing cordon before repair.
+  when: lab_dns_is_kubernetes and lab_dns_apply_needed
+
+- name: Change DNS on the VM and stop on failure
+  block:
+    - name: Cordon and drain the Kubernetes node
+      ansible.builtin.command:
+        argv: [kubectl, --context, "{{ lab_dns_kube_context }}", drain, "{{ ansible_facts.hostname }}", --ignore-daemonsets, --timeout=5m]
+      delegate_to: localhost
+      become: false
+      changed_when: true
+      when: lab_dns_is_kubernetes and lab_dns_apply_needed and not ansible_check_mode
+
+    - name: Write the existing netplan with the updated resolver only
+      ansible.builtin.copy:
+        content: "{{ lab_dns_netplan | combine(lab_dns_uplink_overlay, recursive=true) | to_nice_yaml(indent=2, sort_keys=false) }}"
+        dest: "{{ lab_dns_netplan_path }}"
+        owner: root
+        group: root
+        mode: '0600'
+        backup: true
+      vars:
+        lab_dns_uplink_overlay: "{{ {'network': {'ethernets': {lab_dns_interface: lab_dns_uplink_updated}}} }}"
+      register: lab_dns_netplan_write
+      when: lab_dns_netplan_changed
+
+    - name: Apply and verify DNS on the VM
+      when: not ansible_check_mode
+      block:
+        - name: Generate and validate netplan configuration
+          ansible.builtin.command: netplan generate
+          changed_when: true
+          when: lab_dns_apply_needed
+
+        - name: Apply the new netplan configuration
+          ansible.builtin.command: netplan apply
+          changed_when: true
+          when: lab_dns_apply_needed
+
+        - name: Ensure a systemd-resolved drop-in directory exists
+          ansible.builtin.file:
+            path: "{{ lab_dns_resolved_path | dirname }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Check whether the previous resolved drop-in exists
+          ansible.builtin.stat:
+            path: "{{ lab_dns_resolved_path }}"
+          register: lab_dns_resolved_stat
+
+        - name: Read the original resolved drop-in
+          ansible.builtin.slurp:
+            src: "{{ lab_dns_resolved_path }}"
+          register: lab_dns_resolved_raw
+          when: lab_dns_resolved_stat.stat.exists
+
+        - name: Reset inherited DNS servers and set the private resolver
+          ansible.builtin.copy:
+            content: |
+              [Resolve]
+              DNS=
+              DNS={{ lab_dns_resolver }}
+              FallbackDNS=
+              {% for line in lab_dns_resolved_original.splitlines() %}
+              {% if line is match('^(DNSSEC|ResolveUnicastSingleLabel)=') %}
+              {{ line }}
+              {% endif %}
+              {% endfor %}
+            dest: "{{ lab_dns_resolved_path }}"
+            owner: root
+            group: root
+            mode: '0644'
+            backup: true
+          vars:
+            lab_dns_resolved_original: "{{ lab_dns_resolved_raw.content | default('') | b64decode }}"
+          register: lab_dns_resolved_write
+
+        - name: Restart systemd-resolved after a DNS change
+          ansible.builtin.systemd_service:
+            name: systemd-resolved
+            state: restarted
+          when: lab_dns_apply_needed or lab_dns_resolved_write.changed
+
+        - name: Confirm resolved only advertises the approved resolver
+          ansible.builtin.command: resolvectl dns
+          changed_when: false
+          register: lab_dns_current
+          failed_when: >-
+            lab_dns_current.rc != 0 or
+            (lab_dns_current.stdout | regex_findall('(?m)^(?:Global|Link [^:]+): (.+)$')
+             | map('split') | flatten | unique | list != [lab_dns_resolver])
+
+        - name: Resolve the internal name through the guest resolver
+          ansible.builtin.command:
+            argv: [resolvectl, query, --cache=no, --type=A, "{{ lab_dns_internal_probe }}"]
+          changed_when: false
+          register: lab_dns_internal
+          retries: 3
+          delay: 2
+          until: lab_dns_internal.rc == 0 and lab_dns_internal_answer in lab_dns_internal.stdout.split()
+          failed_when: lab_dns_internal_answer not in lab_dns_internal.stdout.split()
+
+        - name: Resolve an external name through the guest resolver
+          ansible.builtin.command:
+            argv: [resolvectl, query, --cache=no, --type=A, "{{ lab_dns_external_probe }}"]
+          changed_when: false
+          register: lab_dns_external
+          retries: 3
+          delay: 2
+          until: lab_dns_external.rc == 0
+
+        - name: Wait for the Kubernetes node to be Ready
+          ansible.builtin.command:
+            argv: [kubectl, --context, "{{ lab_dns_kube_context }}", wait, --for=condition=Ready, "node/{{ ansible_facts.hostname }}", --timeout=5m]
+          delegate_to: localhost
+          become: false
+          changed_when: false
+          when: lab_dns_is_kubernetes and lab_dns_apply_needed
+
+        - name: Uncordon the verified Kubernetes node
+          ansible.builtin.command:
+            argv: [kubectl, --context, "{{ lab_dns_kube_context }}", uncordon, "{{ ansible_facts.hostname }}"]
+          delegate_to: localhost
+          become: false
+          changed_when: true
+          when: lab_dns_is_kubernetes and lab_dns_apply_needed
+
+  rescue:
+    - name: Report the repair stopped before advancing to another VM
+      ansible.builtin.fail:
+        msg: >-
+          DNS repair stopped at {{ ansible_failed_task.name }}.
+          Netplan backup: {{ lab_dns_netplan_write.backup_file | default('none') }}.
+          Resolved backup: {{ lab_dns_resolved_write.backup_file | default('none') }}.
+          If the node was drained, leave it cordoned until recovery and DNS checks succeed.

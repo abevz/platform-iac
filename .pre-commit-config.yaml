@@ -25,7 +25,13 @@ repos:
       - id: terraform_tflint
         args:
           - --args=--config=__GIT_WORKING_DIR__/.tflint.hcl
-      - id: terraform_tfsec
+      - id: terraform_trivy
+        args:
+          - --args=--exit-code=1
+          - --args=--misconfig-scanners=terraform
+          - --args=--skip-check-update
+          - --args=--skip-version-check
+          - --args=--disable-telemetry
 
   # 4. Ansible Compliance (SYSTEM BINARY)
   - repo: local

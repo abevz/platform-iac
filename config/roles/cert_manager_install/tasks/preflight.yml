@@ -1,0 +1,48 @@
+---
+- name: Require a reviewed cert-manager release
+  ansible.builtin.assert:
+    that:
+      - cert_manager_target_version in cert_manager_reviewed_releases
+    fail_msg: Review upgrade notes, image scans and Kubernetes support before adding a release.
+
+- name: Read Kubernetes version without changing cluster state
+  ansible.builtin.command:
+    argv: [kubectl, version, -o, json]
+  register: cert_manager_cluster_version
+  changed_when: false
+  check_mode: false
+
+- name: Require supported Kubernetes or explicit compatibility acceptance
+  ansible.builtin.assert:
+    that:
+      - >-
+        cert_manager_allow_untested_kubernetes | bool or
+        ((cert_manager_cluster_version.stdout | from_json).serverVersion.major == '1' and
+         ((cert_manager_cluster_version.stdout | from_json).serverVersion.minor | int) >=
+         cert_manager_reviewed_releases[cert_manager_target_version].min_kubernetes and
+         ((cert_manager_cluster_version.stdout | from_json).serverVersion.minor | int) <=
+         cert_manager_reviewed_releases[cert_manager_target_version].max_kubernetes)
+    fail_msg: >-
+      This Kubernetes version is outside the selected cert-manager support matrix.
+      Review the gap before setting cert_manager_allow_untested_kubernetes=true.
+
+- name: Read the existing cert-manager Helm release
+  kubernetes.core.helm_info:
+    name: cert-manager
+    release_namespace: "{{ cert_manager_namespace }}"
+  register: cert_manager_existing_release
+  no_log: true
+
+- name: Require an adjacent minor for upgrade or rollback
+  ansible.builtin.assert:
+    that:
+      - >-
+        (cert_manager_existing_release.status.app_version | regex_replace('^v', '')).split('.')[0] ==
+        (cert_manager_target_version | regex_replace('^v', '')).split('.')[0]
+      - >-
+        (((cert_manager_existing_release.status.app_version | regex_replace('^v', '')).split('.')[1] | int) -
+         ((cert_manager_target_version | regex_replace('^v', '')).split('.')[1] | int)) | abs <= 1
+    fail_msg: >-
+      Upgrade one minor at a time using the reviewed latest patch releases.
+      Rollback must also proceed one adjacent minor at a time; preserve CRDs and Secrets.
+  when: cert_manager_existing_release.status is defined

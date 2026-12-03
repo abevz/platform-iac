@@ -1,5 +1,22 @@
 ---
 gitlab_rb_path: /etc/gitlab/gitlab.rb
 
+# Record the verified installed package, not an automatic upgrade target.
+# Advance only after the reviewed manual upgrade and all stop checks succeed.
+gitlab_package_name: gitlab-ce
+gitlab_package_version: 19.5.8-ce.0
+gitlab_package_upgrade_enabled: false
+gitlab_package_upgrade_preflight_confirmed: false
+# Owner-approved route for this instance; the installer permits one edge only.
+gitlab_package_approved_upgrade_path:
+  - 18.5.0-ce.0
+  - 18.5.7-ce.0
+  - 18.8.11-ce.0
+  - 18.11.13-ce.0
+  - 19.0.10-ce.0
+  - 19.2.9-ce.0
+  - 19.5.1-ce.0
+  - 19.5.8-ce.0
+
 # Gitaly settings appended to gitlab.rb
 gitlab_gitaly_allow_any_sha: true

@@ -1,6 +1,17 @@
 # config/roles/cert_manager_install/defaults/main.yml
 # /config/roles/cert_manager_install/defaults/main.yml
 ---
-cert_manager_version: "v1.16.2"
+cert_manager_version: "v1.21.3"
 cert_manager_namespace: "cert-manager"
 letsencrypt_server: "https://acme-v02.api.letsencrypt.org/directory"
+
+# Explicit acceptance is required outside the upstream Kubernetes support matrix.
+cert_manager_allow_untested_kubernetes: false
+# Latest patch for each reviewed minor; the installed release must be adjacent.
+cert_manager_reviewed_releases:
+  v1.16.2: {min_kubernetes: 25, max_kubernetes: 32}
+  v1.17.4: {min_kubernetes: 29, max_kubernetes: 33}
+  v1.18.6: {min_kubernetes: 29, max_kubernetes: 33}
+  v1.19.6: {min_kubernetes: 31, max_kubernetes: 35}
+  v1.20.4: {min_kubernetes: 32, max_kubernetes: 35}
+  v1.21.3: {min_kubernetes: 33, max_kubernetes: 36}

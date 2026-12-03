@@ -1,0 +1,20 @@
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+metadata:
+  namespace: istio-system
+spec:
+  profile: minimal
+  revision: 1-32-0
+  components:
+    base:
+      enabled: false
+  values:
+    global:
+      proxy:
+        image: docker.io/istio/proxyv2@sha256:ad94413f622a84d3c7c4b398f0571df0450d36eab3f57c1793c7dbaa2d8a9f76
+      proxy_init:
+        image: docker.io/istio/proxyv2@sha256:ad94413f622a84d3c7c4b398f0571df0450d36eab3f57c1793c7dbaa2d8a9f76
+    pilot:
+      image: docker.io/istio/pilot@sha256:13f71f5eaaaa568449966f9c48d73004f5c5557c6d63cf62505beb7ff7cbd7ad
+      env:
+        PILOT_ENABLE_GATEWAY_API: 'false'

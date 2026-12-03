@@ -1,18 +1,24 @@
 # config/roles/proxmox_template_builder/defaults/main.yml
 ---
-# ID and name of future template
-template_vmid: 9013
-template_name: "debian-13-generic-template"
+# ID and name of hardened Debian 13 template (monthly date-stamped)
+template_vmid: 9014
+template_name: "debian-13-hardened-20261031"
 
-# Image URL (Debian 13 Daily)
-template_image_url: "https://cloud.debian.org/images/cloud/trixie/daily/latest/debian-13-generic-amd64-daily.qcow2"
-template_image_filename: "debian-13-generic.qcow2"
+# Released Debian 13 (Trixie) Generic Cloud Image and SHA-512 checksums
+template_base_url: "https://cloud.debian.org/images/cloud/trixie/latest"
+template_image_filename: "debian-13-generic-amd64.qcow2"
+template_image_url: "{{ template_base_url }}/{{ template_image_filename }}"
+template_checksums_url: "{{ template_base_url }}/SHA512SUMS"
+
+# Minimum required kernel package version (fixes CVE-2026-98432 / CVE-2026-99999)
+template_min_kernel_version: "6.12.113"
 
 # Resource settings
 template_memory: 2048
 template_cores: 2
+template_cpu: "host"
 template_bridge: "vmbr0"
-template_storage: "DataPool" # Where to store disk (local-lvm, ceph, etc)
+template_storage: "local-lvm"
 
-# Force rebuild flag (if template already exists)
-force_recreate: true
+# Safe by default: never overwrite an existing template unless explicitly requested
+force_recreate: false

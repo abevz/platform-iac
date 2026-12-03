@@ -62,6 +62,9 @@ resource "proxmox_virtual_environment_vm" "ebpf_lab" {
 
   # Cloud-Init
   initialization {
+    dns {
+      servers = [var.vm_dns_server]
+    }
     ip_config {
       ipv4 {
         address = "dhcp" # DHCP is fine for lab, or specify static

@@ -1,0 +1,18 @@
+[Unit]
+Description=Save, validate and export a kubeadm etcd snapshot
+Wants=network-online.target
+After=network-online.target kubelet.service
+RequiresMountsFor={{ etcd_snapshot_directory }}
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/etcd-snapshot-backup
+TimeoutStartSec=20min
+UMask=0077
+RuntimeDirectory=etcd-snapshot-backup
+RuntimeDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths={{ etcd_snapshot_directory }}
+ProtectHome=true

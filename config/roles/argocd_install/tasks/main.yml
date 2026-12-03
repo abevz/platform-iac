@@ -8,6 +8,36 @@
   ansible.builtin.include_tasks: present.yml
   when: addon_state == 'present'
 
+- name: Restrict Argo CD server ingress to the Istio gateway
+  kubernetes.core.k8s:
+    state: present
+    merge_type: [merge]
+    definition:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: argocd-server-network-policy
+        namespace: "{{ argocd_namespace }}"
+      spec:
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: argocd-server
+        policyTypes: [Ingress]
+        ingress:
+          - from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "{{ argocd_server_ingress_namespace }}"
+                podSelector:
+                  matchLabels:
+                    app: "{{ argocd_server_ingress_gateway_app }}"
+                    istio: "{{ argocd_server_ingress_gateway_istio_label }}"
+            ports:
+              - protocol: TCP
+                port: 8080
+  tags: [argocd_server_network_policy]
+  when: addon_state == 'present'
+
 - name: Uninstall Argo CD when explicitly requested
   ansible.builtin.include_tasks: absent.yml
   when: addon_state == 'absent'
