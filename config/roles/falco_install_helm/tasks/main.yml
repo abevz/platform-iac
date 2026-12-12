@@ -16,14 +16,22 @@
     state: present
   tags: [falco_helm]
 
+- name: Prepare the Falco namespace before Helm waits for privileged pods
+  ansible.builtin.import_tasks: psa_labels.yml
+  vars:
+    falco_create_namespace: true
+  when: addon_state == 'present'
+  tags: [falco_helm]
+
 - name: Install/Remove Falco (Helm)
   kubernetes.core.helm:
+    context: "{{ psa_kube_context | default(omit) }}"
     name: "{{ falco_helm_release_name }}"
     chart_ref: "falcosecurity/{{ falco_helm_chart_name }}"
     chart_version: "{{ falco_chart_version }}"
     update_repo_cache: true
     release_namespace: "{{ falco_namespace }}"
-    create_namespace: "{{ addon_state == 'present' }}"
+    create_namespace: false
     state: "{{ addon_state }}"
     values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
     wait: yes
@@ -32,6 +40,7 @@
 
 - name: Install/Remove Falco custom rules
   kubernetes.core.k8s:
+    context: "{{ psa_kube_context | default(omit) }}"
     state: "{{ addon_state }}"
     definition: |
       apiVersion: v1

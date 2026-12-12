@@ -1,0 +1,28 @@
+groups:
+  - name: monitoring-agent-delivery
+    rules:
+      - alert: MonitoringAgentRemoteWriteFailed
+        expr: >-
+          increase(prometheus_remote_storage_samples_failed_total{job="dev-lab-cluster-prometheus-agent",remote_name="central"}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Prometheus Agent lost remote-write samples
+
+      - alert: MonitoringAgentRemoteWriteLagging
+        expr: >-
+          time() - (prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="dev-lab-cluster-prometheus-agent",remote_name="central"} > 0) > 300
+        labels:
+          severity: warning
+        annotations:
+          summary: Prometheus Agent remote write is more than five minutes behind
+
+      - alert: MonitoringAgentTelemetryMissing
+        expr: >-
+          absent_over_time(prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="dev-lab-cluster-prometheus-agent",remote_name="central"}[1m])
+        # Wait after loading the rule even when Prometheus stays running during handoff.
+        for: 4m
+        labels:
+          severity: warning
+        annotations:
+          summary: Prometheus Agent remote-write telemetry is missing

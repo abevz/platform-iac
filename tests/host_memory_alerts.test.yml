@@ -1,0 +1,37 @@
+rule_files:
+  - security-alerts.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: Warn only for the Proxmox host after 15 minutes below 4 GiB
+    interval: 1m
+    input_series:
+      - series: node_memory_MemAvailable_bytes{job="node-exporter",instance="192.0.2.101:9100"}
+        values: "3221225472+0x19 4294967296+0x10"
+      - series: node_memory_MemAvailable_bytes{job="node-exporter",instance="node-exporter:9100"}
+        values: "1073741824+0x30"
+      - series: node_memory_MemAvailable_bytes{job="dev-lab-cluster-nodes",instance="192.0.2.200:9100"}
+        values: "1073741824+0x30"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: HostMemoryAvailableLow
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HostMemoryAvailableLow
+        exp_alerts:
+          - exp_labels:
+              instance: "192.0.2.101:9100"
+              job: node-exporter
+              severity: warning
+            exp_annotations:
+              summary: Proxmox host memory reserve is low
+              description: >-
+                192.0.2.101:9100 has 3.00 GiB available, below 4 GiB for 15 minutes.
+                Check host swap-in and memory PSI before continuing VM changes.
+      - eval_time: 20m
+        alertname: HostMemoryAvailableLow
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: HostMemoryAvailableLow
+        exp_alerts: []

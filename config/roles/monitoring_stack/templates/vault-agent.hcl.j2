@@ -27,3 +27,20 @@ template {
 }
 {% endif %}
 {% endfor %}
+
+{% if monitoring_receiver_enabled %}
+template_config {
+  lease_renewal_threshold = 0.75
+}
+
+template {
+  contents = <<EOH
+{{ '{{' }} with pkiCert "monitoring-receiver-pki/issue/server" "common_name=prometheus-receiver.example.com" "ip_sans={{ monitoring_web_lan_bind }}" "exclude_cn_from_sans=true" {{ '}}' }}
+{{ '{{' }} .Cert {{ '}}' }}
+{{ '{{' }} .Key {{ '}}' }}
+{{ '{{' }} end {{ '}}' }}
+EOH
+  destination = "/vault/receiver/bundle.pem"
+  perms       = 0600
+}
+{% endif %}

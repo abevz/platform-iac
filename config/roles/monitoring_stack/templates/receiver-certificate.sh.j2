@@ -1,0 +1,66 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+cd {{ (monitoring_install_dir ~ '/receiver') | quote }}
+exec 9>.certificate.lock
+flock -x 9
+
+new=$(mktemp -d tls/cert.XXXXXXXX)
+trap 'rm -rf -- "$new" tls/.next' EXIT
+openssl x509 -in staging/bundle.pem -out "$new/cert.pem"
+openssl pkey -in staging/bundle.pem -out "$new/key.pem"
+openssl verify -purpose sslserver -verify_ip {{ monitoring_web_lan_bind | quote }} \
+    -CAfile server-ca.pem "$new/cert.pem" >/dev/null
+openssl x509 -in "$new/cert.pem" -noout -ext extendedKeyUsage |
+    grep -Fxq '    TLS Web Server Authentication'
+openssl x509 -in "$new/cert.pem" -pubkey -noout >"$new/cert.pub"
+openssl pkey -in "$new/key.pem" -pubout >"$new/key.pub"
+cmp -s "$new/cert.pub" "$new/key.pub"
+rm -- "$new/cert.pub" "$new/key.pub"
+if cmp -s "$new/cert.pem" tls/current/cert.pem; then
+    exit 0
+fi
+chgrp 101 "$new" "$new/key.pem" "$new/cert.pem"
+chmod 0750 "$new"
+chmod 0640 "$new/key.pem" "$new/cert.pem"
+
+old=$(readlink tls/current || true)
+ln -s "${new#tls/}" tls/.next
+mv -Tf tls/.next tls/current
+
+gateway=monitoring-prometheus-gateway
+if [[ $(docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' "$gateway" 2>/dev/null || true) == true ]]; then
+    want=$(openssl x509 -in "$new/cert.pem" -noout -fingerprint -sha256)
+    if docker exec "$gateway" nginx -t -c /receiver/nginx/nginx.conf &&
+       docker exec "$gateway" nginx -s reload -c /receiver/nginx/nginx.conf; then
+        for _attempt in {1..10}; do
+            got=$(timeout 3 openssl s_client -connect {{ (monitoring_web_lan_bind ~ ':9443') | quote }} \
+                -CAfile server-ca.pem -verify_return_error -verify_ip {{ monitoring_web_lan_bind | quote }} \
+                </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true)
+            if [[ "$got" == "$want" ]]; then
+                break
+            fi
+            sleep 1
+        done
+    else
+        got=
+    fi
+    if [[ "$got" != "$want" ]]; then
+        if [[ -n "$old" ]]; then
+            ln -s "$old" tls/.next
+            mv -Tf tls/.next tls/current
+            docker exec "$gateway" nginx -s reload -c /receiver/nginx/nginx.conf || true
+        else
+            rm -- tls/current
+            docker stop "$gateway" >/dev/null
+        fi
+        echo 'Receiver did not serve the new certificate' >&2
+        exit 1
+    fi
+fi
+
+trap - EXIT
+if [[ -n "$old" ]]; then
+    rm -rf -- "tls/$old"
+fi

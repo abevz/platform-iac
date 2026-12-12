@@ -6,3 +6,23 @@
     state: restarted
     pull: never
   become: true
+
+- name: Reload Prometheus rules and config
+  ansible.builtin.command:
+    argv: [docker, kill, --signal=HUP, monitoring-prometheus]
+  changed_when: true
+  become: true
+
+- name: Validate receiver NGINX configuration
+  ansible.builtin.command:
+    argv: [docker, exec, monitoring-prometheus-gateway, nginx, -t, -c, /receiver/nginx/nginx.conf]
+  changed_when: false
+  become: true
+  listen: Reload receiver NGINX
+
+- name: Signal receiver NGINX to reload
+  ansible.builtin.command:
+    argv: [docker, exec, monitoring-prometheus-gateway, nginx, -s, reload, -c, /receiver/nginx/nginx.conf]
+  changed_when: true
+  become: true
+  listen: Reload receiver NGINX

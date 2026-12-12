@@ -1,0 +1,91 @@
+#!/bin/bash
+set -euo pipefail
+
+readonly CHAIN=MONITORING-{{ monitoring_lan_service.name | upper }}
+readonly -a JUMP=(-p tcp -m conntrack --ctstate DNAT --ctdir ORIGINAL
+    --ctorigdst {{ monitoring_lan_service.bind | quote }} --ctorigdstport {{ monitoring_lan_service.port }} -j "$CHAIN")
+
+# Serialize the role and Docker's pre-start hook.
+exec 9>/run/monitoring-lan-firewall.lock
+flock 9
+
+owned_jumps() {
+    awk -v chain="$CHAIN" '$1 == "-A" && $(NF-1) == "-j" && $NF == chain'
+}
+
+in_monitoring_prefix() {
+    awk -v chain="$CHAIN" '
+        $1 == "-A" {
+            if ($(NF-1) != "-j" || $NF !~ /^MONITORING-(LOKI|PROMETHEUS|ALERTMANAGER|RECEIVER)$/) exit 1
+            if ($NF == chain) { found = 1; exit }
+        }
+        END { if (!found) exit 1 }
+    '
+}
+
+apply_rules() {
+    local docker_rules expected current jumps rules
+
+    # Docker has not necessarily created its user chain at cold boot yet.
+    if ! docker_rules=$(iptables -w -S DOCKER-USER 2>/dev/null); then
+        iptables -w -N DOCKER-USER
+        docker_rules=$(iptables -w -S DOCKER-USER)
+    fi
+    jumps=$(owned_jumps <<< "$docker_rules")
+    expected=$(cat <<'RULES'
+{% for source in monitoring_lan_service.sources | unique %}
+-A {{ 'MONITORING-' ~ (monitoring_lan_service.name | upper) }} -s {{ source }} -i {{ monitoring_lan_interface | quote }} -j ACCEPT
+{% endfor %}
+-A {{ 'MONITORING-' ~ (monitoring_lan_service.name | upper) }} -j DROP
+RULES
+)
+    current=$(iptables -w -S "$CHAIN" 2>/dev/null | sed '1d') || current=
+    if [[ -n "$jumps" && "$jumps" != *$'\n'* && "$current" == "$expected" ]] &&
+        in_monitoring_prefix <<< "$docker_rules" &&
+        iptables -w -C DOCKER-USER "${JUMP[@]}"; then
+        return
+    fi
+
+    rules=$(
+        printf '*filter\n:%s - [0:0]\n' "$CHAIN"
+        printf -- '-F %s\n' "$CHAIN"
+        sed 's/^-A /-D /' <<< "$jumps"
+        printf '%s\n' "$expected"
+        printf '%s' '-I DOCKER-USER 1'
+        printf ' %s' "${JUMP[@]}"
+        printf '\nCOMMIT\n'
+    )
+    iptables-restore --wait --test --noflush <<< "$rules"
+    iptables-restore --wait --noflush <<< "$rules"
+
+    docker_rules=$(iptables -w -S DOCKER-USER)
+    jumps=$(owned_jumps <<< "$docker_rules")
+    [[ -n "$jumps" && "$jumps" != *$'\n'* ]]
+    in_monitoring_prefix <<< "$docker_rules"
+    iptables -w -C DOCKER-USER "${JUMP[@]}"
+    [[ "$(iptables -w -S "$CHAIN" | sed '1d')" == "$expected" ]]
+    echo changed
+}
+
+remove_rules() {
+    local docker_rules rules
+
+    if ! iptables -w -S "$CHAIN" >/dev/null 2>&1; then
+        return
+    fi
+    docker_rules=$(iptables -w -S DOCKER-USER)
+    rules=$(
+        printf '*filter\n'
+        owned_jumps <<< "$docker_rules" | sed 's/^-A /-D /'
+        printf -- '-F %s\n-X %s\nCOMMIT\n' "$CHAIN" "$CHAIN"
+    )
+    iptables-restore --wait --test --noflush <<< "$rules"
+    iptables-restore --wait --noflush <<< "$rules"
+    echo changed
+}
+
+case "${1:-}" in
+    apply) apply_rules ;;
+    remove) remove_rules ;;
+    *) exit 2 ;;
+esac

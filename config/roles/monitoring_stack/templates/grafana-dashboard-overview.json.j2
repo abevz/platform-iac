@@ -307,7 +307,8 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "noValue": "нет упавших юнитов"
         },
         "overrides": []
       },
@@ -417,7 +418,8 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "noValue": "нет образов с critical"
         },
         "overrides": []
       },
@@ -513,6 +515,55 @@
         }
       ],
       "type": "table"
+    },
+    {
+      "id": 28,
+      "title": "Logs & Security",
+      "type": "row",
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 78},
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 79},
+      "id": 29,
+      "links": [{"title": "Explore logs", "url": "/explore?schemaVersion=1&orgId=${__org.id}&panes=%7B%22logs%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bsource%3D%5C%22falco%5C%22%7D%22%2C%22queryType%22%3A%22range%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"}],
+      "targets": [{"expr": "sum by (priority) (count_over_time({source=\"falco\"}[$__interval]))", "refId": "A", "queryType": "range", "editorMode": "code", "legendFormat": "{% raw %}{{priority}}{% endraw %}"}],
+      "title": "Falco Events by Priority",
+      "type": "timeseries",
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 35, "stacking": {"mode": "normal", "group": "A"}}}, "overrides": []}
+    },
+    {
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 79},
+      "id": 30,
+      "links": [{"title": "Explore logs", "url": "/explore?schemaVersion=1&orgId=${__org.id}&panes=%7B%22logs%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bjob%3D%5C%22journal%5C%22%2C%20unit%3D~%5C%22ssh.service%7Csshd.service%5C%22%7D%20%7C~%20%5C%22%28%3Fi%29%28failed%20password%7Cinvalid%20user%7Cauthentication%20failure%29%5C%22%22%2C%22queryType%22%3A%22range%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"}],
+      "targets": [{"expr": "sum by (host) (count_over_time({job=\"journal\", unit=~\"ssh.service|sshd.service\"} |~ \"(?i)(failed password|invalid user|authentication failure)\"[10m]))", "refId": "A", "queryType": "range", "editorMode": "code", "legendFormat": "{% raw %}{{host}}{% endraw %}"}],
+      "title": "SSH Failures by Host",
+      "type": "timeseries",
+      "description": "Matching sshd journal lines per rolling 10 minutes.",
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
+    },
+    {
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 79},
+      "id": 31,
+      "links": [{"title": "Explore logs", "url": "/explore?schemaVersion=1&orgId=${__org.id}&panes=%7B%22logs%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bjob%3D%5C%22k8s-pods%5C%22%7D%20%7C~%20%5C%22%28%3Fi%29error%7Cwarn%5C%22%22%2C%22queryType%22%3A%22range%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"}],
+      "targets": [{"expr": "sum by (namespace) (rate({job=\"k8s-pods\"} |~ \"(?i)error|warn\"[$__interval]))", "refId": "A", "queryType": "range", "editorMode": "code", "legendFormat": "{% raw %}{{namespace}}{% endraw %}"}],
+      "title": "Kubernetes Error and Warning Log Rate",
+      "type": "timeseries",
+      "fieldConfig": {"defaults": {"unit": "suffix: logs/s", "min": 0}, "overrides": []}
+    },
+    {
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 87},
+      "id": 32,
+      "links": [{"title": "Explore logs", "url": "/explore?schemaVersion=1&orgId=${__org.id}&panes=%7B%22logs%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bsource%3D%5C%22falco%5C%22%2Cpriority%3D~%5C%22Emergency%7CAlert%7CCritical%7CError%7CWarning%5C%22%7D%22%2C%22queryType%22%3A%22range%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"}],
+      "targets": [{"expr": "{source=\"falco\",priority=~\"Emergency|Alert|Critical|Error|Warning\"}", "refId": "A", "queryType": "range", "editorMode": "code"}],
+      "title": "Recent Falco Events (Warning and Higher)",
+      "type": "logs",
+      "options": {"showTime": true, "sortOrder": "Descending", "enableLogDetails": true}
     }
   ],
   "refresh": "30s",
@@ -523,5 +574,5 @@
   "time": { "from": "now-6h", "to": "now" },
   "title": "lab-host Pulse",
   "uid": "lab-host-overview",
-  "version": 11
+  "version": 12
 }

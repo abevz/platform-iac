@@ -85,13 +85,15 @@
         scanJobTTL: "{{ trivy_op_scan_job_ttl }}"
         vulnerabilityScannerScanOnlyCurrentRevisions: true
       trivyOperator:
+        skipResourceByLabels: "{{ trivy_op_skip_resource_by_labels }}"
         # Keep scanner credentials and service-account references in one namespace.
         scanJobsInSameNamespace: "{{ trivy_op_scan_jobs_in_same_namespace }}"
         scanJobNodeSelector: "{{ trivy_op_scan_node_selector }}"
       nodeCollector:
         tolerations: "{{ trivy_op_node_collector_tolerations }}"
-      # The chart checksum omits scanner mode, namespace, placement and collectors.
+      # The chart checksum omits scanner mode, namespace, placement, collectors and resource label exclusions.
       podAnnotations:
+        checksum/skip-resource-by-labels: "{{ trivy_op_skip_resource_by_labels | to_json | hash('sha256') }}"
         checksum/scan-job-node-selector: "{{ trivy_op_scan_node_selector | to_json | hash('sha256') }}"
         checksum/trivy-server-mode: "{{ trivy_op_builtin_server | to_json | hash('sha256') }}"
         checksum/scan-jobs-namespace: "{{ trivy_op_scan_jobs_in_same_namespace | to_json | hash('sha256') }}"
@@ -102,3 +104,6 @@
     state: present
     apply: true
     definition: "{{ lookup('ansible.builtin.template', 'report-metrics.yml.j2') | from_yaml_all | list }}"
+
+- name: Apply namespace PSA metadata
+  ansible.builtin.import_tasks: psa_labels.yml

@@ -1,0 +1,44 @@
+---
+- name: Check if the monitoring firewall script is installed
+  ansible.builtin.stat:
+    path: "{{ monitoring_install_dir }}/{{ monitoring_lan_service.name }}-lan-firewall"
+  register: monitoring_lan_script
+  become: true
+
+- name: Remove the monitoring firewall configuration
+  when: monitoring_lan_script.stat.exists
+  become: true
+  block:
+    - name: Inspect monitoring port bindings
+      community.docker.docker_container_info:
+        name: "{{ monitoring_lan_service.container | default('monitoring-' ~ monitoring_lan_service.name) }}"
+      register: monitoring_lan_container
+
+    - name: Verify the monitoring port is unpublished before removing filtering
+      ansible.builtin.assert:
+        that:
+          - >-
+            not monitoring_lan_container.exists or
+            ((monitoring_lan_service.port | string) ~ '/tcp') not in
+            (monitoring_lan_container.container.HostConfig.PortBindings | default({}, true))
+        fail_msg: Keep the allowlist until Docker has removed the published monitoring port.
+
+    - name: Remove the monitoring Docker pre-start hook
+      ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d/{{ monitoring_lan_service.name }}-lan-firewall.conf
+        state: absent
+
+    - name: Stop loading the monitoring hook on Docker startup
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Remove the monitoring-owned jump and chain
+      ansible.builtin.command:
+        argv: ["{{ monitoring_install_dir }}/{{ monitoring_lan_service.name }}-lan-firewall", remove]
+      register: monitoring_lan_cleanup
+      changed_when: monitoring_lan_cleanup.stdout == 'changed'
+
+    - name: Remove the monitoring firewall script
+      ansible.builtin.file:
+        path: "{{ monitoring_install_dir }}/{{ monitoring_lan_service.name }}-lan-firewall"
+        state: absent

@@ -2,11 +2,49 @@
 ---
 # Remove if planning to override in group_vars.
 # If keeping, use only as fallback.
-pod_cidr: "198.51.100.2/24"
+pod_cidr: "203.0.113.0/24"
 
 # Prefer the package patch; preserve the short-only override for manager-only use.
 kubernetes_version: >-
   {{ k8s_long_version_debian | default(k8s_short_version | default('1.37.1')) | regex_replace('-.*$', '') }}
 
+# CIS 1.2.5. The cluster CA signs kubernetes.io/kubelet-serving certificates,
+# and kubelet-csr-approver validates their renewal requests.
+k8s_apiserver_kubelet_ca_file: "/etc/kubernetes/pki/ca.crt"
+
 # REQUIRED VARIABLES (must be defined in config/secrets/ansible/extra_vars.sops.yml):
 # harbor.hostname, harbor.robot_username, harbor.robot_token
+
+k8s_cluster_psa_namespaces:
+  - name: default
+    labels:
+      pod-security.kubernetes.io/warn: restricted
+      pod-security.kubernetes.io/warn-version: v1.37
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/audit-version: v1.37
+  - name: kube-public
+    labels:
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/enforce-version: v1.37
+      pod-security.kubernetes.io/warn: restricted
+      pod-security.kubernetes.io/warn-version: v1.37
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/audit-version: v1.37
+  - name: kube-node-lease
+    labels:
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/enforce-version: v1.37
+      pod-security.kubernetes.io/warn: restricted
+      pod-security.kubernetes.io/warn-version: v1.37
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/audit-version: v1.37
+  - name: kube-system
+    labels:
+      pod-security.kubernetes.io/enforce: privileged
+      pod-security.kubernetes.io/enforce-version: v1.37
+      pod-security.kubernetes.io/warn: privileged
+      pod-security.kubernetes.io/warn-version: v1.37
+      pod-security.kubernetes.io/audit: privileged
+      pod-security.kubernetes.io/audit-version: v1.37
+    annotations:
+      platform-iac.example.com/psa-reason: Control-plane static pods and Cilium require host namespaces and volumes.

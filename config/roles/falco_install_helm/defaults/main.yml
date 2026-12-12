@@ -11,3 +11,13 @@ falco_sidekick_image_tag: "2.35.1@sha256:e18351a33e9fee5d50a0692c7e320a0bc6191e4
 falco_alertmanager_url: "http://192.0.2.108:9093"
 falco_alertmanager_minimum_priority: warning
 falco_alertmanager_cluster: dev-lab-cluster
+
+falco_psa_labels:
+  pod-security.kubernetes.io/enforce: privileged
+  pod-security.kubernetes.io/enforce-version: v1.37
+  pod-security.kubernetes.io/warn: privileged
+  pod-security.kubernetes.io/warn-version: v1.37
+  pod-security.kubernetes.io/audit: privileged
+  pod-security.kubernetes.io/audit-version: v1.37
+falco_psa_annotations:
+  platform-iac.example.com/psa-reason: "Falco uses privileged containers and host mounts for kernel and container runtime telemetry."

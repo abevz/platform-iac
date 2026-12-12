@@ -45,3 +45,9 @@ argocd_workloads:
   - {kind: Deployment, name: argocd-repo-server}
   - {kind: Deployment, name: argocd-server}
   - {kind: StatefulSet, name: argocd-application-controller}
+
+argocd_psa_labels:
+  pod-security.kubernetes.io/warn: restricted
+  pod-security.kubernetes.io/warn-version: v1.37
+  pod-security.kubernetes.io/audit: restricted
+  pod-security.kubernetes.io/audit-version: v1.37

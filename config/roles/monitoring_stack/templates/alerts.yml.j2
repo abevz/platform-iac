@@ -50,9 +50,18 @@ groups:
           summary: PVE exporter target is missing
           description: No up series for job pve-exporter for 5 minutes (target removed or discovery broken).
 
+      - alert: LokiDown
+        expr: up{job="loki"} == 0 or absent(up{job="loki"})
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Loki is down
+          description: The Loki scrape target is failing or has been missing for 5 minutes.
+
       # Visible in the Prometheus UI only: with no Alertmanager it cannot be delivered.
       - alert: PrometheusNotConnectedToAlertmanager
-        expr: prometheus_notifications_alertmanagers_discovered < 1
+        expr: prometheus_notifications_alertmanagers_discovered{job="prometheus"} < 1
         for: 10m
         labels:
           severity: critical
@@ -61,7 +70,7 @@ groups:
           description: Alerts are evaluated but cannot be sent anywhere.
 
       - alert: PrometheusNotificationsFailing
-        expr: rate(prometheus_notifications_errors_total[5m]) > 0
+        expr: rate(prometheus_notifications_errors_total{job="prometheus"}[5m]) > 0
         for: 10m
         labels:
           severity: warning
@@ -78,6 +87,18 @@ groups:
         annotations:
           summary: Disk usage warning
           description: Disk usage is above {{ monitoring_alert_thresholds.disk_warn_pct }}%.
+
+      - alert: HostMemoryAvailableLow
+        expr: |
+          node_memory_MemAvailable_bytes{job="node-exporter",instance="{{ monitoring_proxmox_target_resolved | default(monitoring_proxmox_target) }}:9100"} / 1024^3 < 4
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Proxmox host memory reserve is low
+          description: >-
+            {% raw %}{{ $labels.instance }} has {{ printf "%.2f" $value }} GiB available, below 4 GiB for 15 minutes.
+            Check host swap-in and memory PSI before continuing VM changes.{% endraw %}
 
       - alert: ProxmoxThinPoolUsageHigh
         expr: |
@@ -140,7 +161,7 @@ groups:
             {% raw %}{{ $labels.instance }}{% endraw %} failed TLS probing or metric collection.
 
       - alert: CertificateExpiringSoon
-        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 21
+        expr: (probe_ssl_earliest_cert_expiry{job!="blackbox-receiver-tls"} - time()) / 86400 < 21
         for: 15m
         labels:
           severity: warning
@@ -150,7 +171,7 @@ groups:
             {% raw %}{{ $labels.instance }}{% endraw %} certificate expires in less than 21 days.
 
       - alert: CertificateExpiringCritical
-        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 7
+        expr: (probe_ssl_earliest_cert_expiry{job!="blackbox-receiver-tls"} - time()) / 86400 < 7
         for: 15m
         labels:
           severity: critical
@@ -159,9 +180,69 @@ groups:
           description: >-
             {% raw %}{{ $labels.instance }}{% endraw %} certificate expires in less than 7 days.
 
+      - alert: MonitoringReceiverCertificateExpiring
+        expr: probe_ssl_earliest_cert_expiry{job="blackbox-receiver-tls"} - time() < 14 * 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Monitoring receiver certificate expires in less than 14 days
+
+      - alert: MonitoringReceiverTLSProbeFailed
+        expr: >-
+          probe_success{job="blackbox-receiver-tls"} == 0
+          or up{job="blackbox-receiver-tls"} == 0
+          or (up{job="blackbox-receiver-tls"} == 1 unless on (job, instance) probe_ssl_earliest_cert_expiry{job="blackbox-receiver-tls"})
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Monitoring receiver TLS certificate cannot be verified
+
+      - alert: MonitoringWriterCertificateExpiring
+        expr: certmanager_certificate_expiration_timestamp_seconds{namespace="monitoring",name="prometheus-receiver-client"} - time() < 14 * 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Monitoring writer certificate expires in less than 14 days
+
+      - alert: MonitoringWriterCertificateNotReady
+        expr: certmanager_certificate_ready_status{namespace="monitoring",name="prometheus-receiver-client",condition=~"False|Unknown"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Monitoring writer certificate is not ready
+
 {% if monitoring_k8s_security_alerts_enabled | default(false) %}
   - name: kubernetes-security
     rules:
+      - alert: KubeletServingCertExpiringSoon
+        expr: kubelet_certificate_manager_server_ttl_seconds{job=~".+-kubelet"} / 86400 < 30
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: Kubelet serving certificate expires within 30 days
+          description: >-
+            {% raw %}{{ $labels.cluster }} node {{ $labels.instance }} has {{ printf "%.1f" $value }} days left
+            on its kubelet serving certificate.{% endraw %}
+            Check the certificate on port 10250, pending CSRs, and the kubelet CSR approver.
+
+      - alert: KubeletServingCSRPending
+        expr: >-
+          (time() - kube_certificatesigningrequest_created{signer_name="kubernetes.io/kubelet-serving"} > 3600)
+          unless on (cluster, certificatesigningrequest)
+          (kube_certificatesigningrequest_condition{signer_name="kubernetes.io/kubelet-serving",condition=~"approved|denied"} == 1)
+        labels:
+          severity: warning
+        annotations:
+          summary: Kubelet serving certificate request is pending
+          description: >-
+            {% raw %}{{ $labels.cluster }} CSR {{ $labels.certificatesigningrequest }} has been pending for over an hour.{% endraw %}
+            Check the approver logs and verify the CSR subject and SANs against the node.
+
       # Nightly shutdowns are expected. A reachable node enables availability
       # checks, except for 15 minutes after any reachable node has booted.
       # Missing boot metrics do not suppress failures on an otherwise live cluster.
@@ -194,13 +275,14 @@ groups:
             )
           )
 
-      # Compare hourly peaks so brief report gaps yesterday do not look like growth.
+      # Use a 45m floor and 15m pending to filter short spikes.
+      # Yesterday's hourly peak prevents brief report gaps from looking like growth.
       # Missing history is not a zero baseline; held alerts may outlive the condition.
       - alert: TrivyCriticalGrowth
         expr: >-
-          (max_over_time(trivy:critical_findings:sum[1h])
+          (min_over_time(trivy:critical_findings:sum[45m])
             > max_over_time(trivy:critical_findings:sum[1h] offset 24h))
-          or (max_over_time(trivy:critical_images:sum[1h])
+          or (min_over_time(trivy:critical_images:sum[45m])
             > max_over_time(trivy:critical_images:sum[1h] offset 24h))
         for: 15m
         keep_firing_for: 30m
@@ -210,7 +292,7 @@ groups:
         annotations:
           summary: Critical vulnerability exposure grew since yesterday
           description: >-
-            {% raw %}{{ $labels.cluster }}: Hourly peak Critical findings or affected images exceeded the corresponding peak 24 hours ago for 15 minutes.
+            {% raw %}{{ $labels.cluster }}: The 45-minute floor for Critical findings or affected images has exceeded the corresponding hourly peak 24 hours ago for 15 minutes.
             Inspect the Critical image and namespace panels on lab-host Pulse.{% endraw %}
           runbook_url: https://aquasecurity.github.io/trivy-operator/latest/tutorials/integrations/metrics/
 
@@ -331,12 +413,19 @@ groups:
             {{ cluster.name }}: report metrics scrape failed or report timestamp collection is empty despite existing vulnerability metrics.
             Check trivy-report-metrics availability, RBAC and informer logs; report freshness is unknown.
 
+      # Suppress stale-scan alerts while the running operator is within its startup grace period.
       - alert: TrivyImageScanStale
         expr: >-
           trivy:running_images:info{cluster="{{ cluster.name }}"}
           unless on (cluster, image_digest)
           (time() - max_over_time(trivy:image_scan_timestamp_seconds:max{cluster="{{ cluster.name }}"}[{{ (monitoring_trivy_report_max_age_seconds | int) + 21600 }}s])
             <= {{ monitoring_trivy_report_max_age_seconds }})
+          unless on (cluster)
+          (time() - max by (cluster) (
+            kube_pod_container_state_started{cluster="{{ cluster.name }}",namespace="trivy-system",container="trivy-operator"} > 0
+            and on (cluster, namespace, pod, container)
+            (kube_pod_container_status_running{cluster="{{ cluster.name }}",namespace="trivy-system",container="trivy-operator"} == 1)
+          ) < {{ monitoring_trivy_operator_start_grace_seconds }})
         for: 30m
         labels:
           source: trivy
@@ -345,7 +434,8 @@ groups:
           summary: Running image has no fresh Trivy scan
           description: >-
             {% raw %}{{ $labels.cluster }}: {{ $labels.namespace }} image {{ $labels.image }} ({{ $labels.image_digest }}) has no known fresh scan.{% endraw %}
-            Maximum scan age is {{ monitoring_trivy_report_max_age_seconds }} seconds; condition persisted for 30 minutes.
+            Maximum scan age is {{ monitoring_trivy_report_max_age_seconds }} seconds.
+            The alert requires 30 minutes of stale scans outside the {{ monitoring_trivy_operator_start_grace_seconds }}-second operator startup grace period.
             This includes running images never observed in report timestamp history. Check failed scans and refresh settings.
 
       - alert: TrivyReportTimestampMissing

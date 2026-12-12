@@ -1,0 +1,86 @@
+---
+- name: Require Vault Agent and the receiver certificate address
+  ansible.builtin.assert:
+    that:
+      - monitoring_vault_agent_enabled | bool
+      - monitoring_web_lan_bind | length > 0
+      - monitoring_vault_agent_vault_addr_resolved is match('^https://')
+    fail_msg: The receiver requires Vault Agent, a LAN bind address and verified Vault HTTPS.
+
+- name: Create receiver configuration and certificate directories
+  ansible.builtin.file:
+    path: "{{ monitoring_install_dir }}/receiver{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: '', mode: '0755' }
+    # The Vault image entrypoint drops privileges before running the agent.
+    - { path: /staging, mode: '0700', owner: '100', group: '1000' }
+    - { path: /tls, mode: '0755' }
+    # A directory mount follows atomic replacement of nginx.conf on reload.
+    - { path: /nginx, mode: '0755' }
+  become: true
+
+- name: Install public Vault receiver trust anchors
+  ansible.builtin.get_url:
+    url: "{{ monitoring_vault_agent_vault_addr_resolved }}/v1/monitoring-receiver-pki/issuer/{{ item.issuer }}/pem"
+    dest: "{{ monitoring_install_dir }}/receiver/{{ item.path }}"
+    mode: '0644'
+    owner: root
+    group: root
+  loop:
+    - { issuer: server, path: server-ca.pem }
+    - { issuer: client, path: tls/client-ca.pem }
+  notify: Restart monitoring stack
+  become: true
+
+- name: Render receiver NGINX config
+  ansible.builtin.template:
+    src: receiver-nginx.conf.j2
+    dest: "{{ monitoring_install_dir }}/receiver/nginx/nginx.conf"
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Reload receiver NGINX
+  become: true
+
+- name: Install receiver certificate promotion script
+  ansible.builtin.template:
+    src: receiver-certificate.sh.j2
+    dest: "{{ monitoring_install_dir }}/receiver/install-certificate"
+    owner: root
+    group: root
+    mode: '0750'
+    validate: /bin/bash -n %s
+  become: true
+
+- name: Install receiver certificate systemd units
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/monitoring-receiver-certificate.{{ item.kind }}"
+    owner: root
+    group: root
+    mode: '0644'
+    content: "{{ item.content }}"
+  loop:
+    - kind: service
+      content: |
+        [Unit]
+        Description=Validate and reload the monitoring receiver certificate
+        After=docker.service
+
+        [Service]
+        Type=oneshot
+        ExecStart={{ monitoring_install_dir }}/receiver/install-certificate
+    - kind: path
+      content: |
+        [Unit]
+        Description=Watch the Vault-rendered monitoring receiver certificate
+
+        [Path]
+        PathChanged={{ monitoring_install_dir }}/receiver/staging/bundle.pem
+
+        [Install]
+        WantedBy=multi-user.target
+  become: true

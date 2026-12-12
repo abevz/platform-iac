@@ -1,0 +1,90 @@
+rule_files:
+  - agent-delivery-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: prometheus_remote_storage_samples_failed_total{job="dev-lab-cluster-prometheus-agent",remote_name="central"}
+        values: '0 0 2'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MonitoringAgentRemoteWriteFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: MonitoringAgentRemoteWriteFailed
+        exp_alerts:
+          - exp_labels: {job: dev-lab-cluster-prometheus-agent, remote_name: central, severity: warning}
+            exp_annotations:
+              summary: Prometheus Agent lost remote-write samples
+
+  - interval: 1m
+    input_series:
+      - series: prometheus_remote_storage_samples_failed_total{job="dev-lab-cluster-prometheus-agent",remote_name="central"}
+        values: '9 9 0 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MonitoringAgentRemoteWriteFailed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="dev-lab-cluster-prometheus-agent",remote_name="central"}
+        values: '0 60+0x6'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: MonitoringAgentRemoteWriteLagging
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MonitoringAgentRemoteWriteLagging
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: MonitoringAgentRemoteWriteLagging
+        exp_alerts:
+          - exp_labels: {job: dev-lab-cluster-prometheus-agent, remote_name: central, severity: warning}
+            exp_annotations:
+              summary: Prometheus Agent remote write is more than five minutes behind
+
+  - interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MonitoringAgentTelemetryMissing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: MonitoringAgentTelemetryMissing
+        exp_alerts:
+          - exp_labels: {job: dev-lab-cluster-prometheus-agent, remote_name: central, severity: warning}
+            exp_annotations:
+              summary: Prometheus Agent remote-write telemetry is missing
+
+  - interval: 1m
+    input_series:
+      - series: prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="dev-lab-cluster-prometheus-agent",remote_name="central"}
+        values: '0 60 _ _ _ _ _ _ 480'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MonitoringAgentTelemetryMissing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: MonitoringAgentTelemetryMissing
+        exp_alerts:
+          - exp_labels: {job: dev-lab-cluster-prometheus-agent, remote_name: central, severity: warning}
+            exp_annotations:
+              summary: Prometheus Agent remote-write telemetry is missing
+      - eval_time: 8m
+        alertname: MonitoringAgentTelemetryMissing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="dev-lab-cluster-prometheus-agent",remote_name="central"}
+        values: '_ _ 120+60x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MonitoringAgentTelemetryMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MonitoringAgentTelemetryMissing
+        exp_alerts: []

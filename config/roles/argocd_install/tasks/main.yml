@@ -41,3 +41,7 @@
 - name: Uninstall Argo CD when explicitly requested
   ansible.builtin.include_tasks: absent.yml
   when: addon_state == 'absent'
+
+- name: Apply namespace PSA metadata
+  ansible.builtin.import_tasks: psa_labels.yml
+  when: addon_state == "present"

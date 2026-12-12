@@ -26,3 +26,7 @@
 - name: Display result
   ansible.builtin.debug:
     msg: "External Secrets Operator ({{ addon_state }}) complete."
+
+- name: Apply namespace PSA metadata
+  ansible.builtin.import_tasks: psa_labels.yml
+  when: addon_state == "present"

@@ -74,7 +74,7 @@ variable "cp_cores" {
 }
 variable "cp_memory" {
   type    = number
-  default = 8192
+  default = 6144 # 6 GiB
 }
 variable "cp_disk_size" {
   type    = number

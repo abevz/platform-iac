@@ -1,0 +1,6 @@
+---
+- name: Configure journal forwarding on logging source VMs
+  hosts: logging_sources
+  become: true
+  roles:
+    - role: alloy_agent

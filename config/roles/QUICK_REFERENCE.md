@@ -281,7 +281,7 @@ k8s_version: "1.37"
 k8s_short_version: "1.37"
 
 # Network configuration
-pod_network_cidr: "198.51.100.1/24"
+pod_cidr: "203.0.113.0/24"
 service_cidr: "198.51.100.0/24"
 cluster_dns: "198.51.100.10"
 

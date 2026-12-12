@@ -82,7 +82,9 @@
   ansible.builtin.file:
     path: "{{ prometheus_storage_compose_dir }}"
     state: directory
-    mode: "0755"
+    owner: root
+    group: root
+    mode: "0700"
 
 - name: Bind Prometheus to the mounted data directory
   ansible.builtin.template:

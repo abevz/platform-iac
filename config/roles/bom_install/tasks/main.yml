@@ -105,6 +105,10 @@
         name: bom-scanner
         namespace: "{{ bom_namespace }}"
 
+- name: Apply namespace PSA metadata
+  ansible.builtin.import_tasks: psa_labels.yml
+  when: addon_state == "present"
+
 - name: Create Job template from file
   ansible.builtin.template:
     src: bom-scan-job.yaml.j2

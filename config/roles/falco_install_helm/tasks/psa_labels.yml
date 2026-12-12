@@ -1,0 +1,19 @@
+---
+- name: Limit privileged PSA to the dedicated Falco namespace
+  ansible.builtin.assert:
+    that: falco_namespace == 'falco'
+  tags: [psa_labels]
+
+- name: Apply Falco namespace PSA metadata
+  kubernetes.core.k8s:
+    context: "{{ psa_kube_context | default(omit) }}"
+    # The standalone labels playbook only patches existing namespaces.
+    state: "{{ 'present' if falco_create_namespace | default(false) else 'patched' }}"
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ falco_namespace }}"
+        labels: "{{ falco_psa_labels }}"
+        annotations: "{{ falco_psa_annotations }}"
+  tags: [psa_labels]

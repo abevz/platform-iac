@@ -8,6 +8,8 @@ trivy_op_scan_jobs_in_same_namespace: false
 # Skip namespaces whose pods are short-lived jobs on very large images; scan those images in Harbor.
 # transcribe: ephemeral WhisperX pods (4.4 GB image, scan fails on the cuDNN layer).
 trivy_op_exclude_namespaces: "transcribe"
+# GitLab Runner adds this label to CI job pods.
+trivy_op_skip_resource_by_labels: "job.runner.gitlab.com/pod"
 # The operator counts retained Jobs against concurrency, so keep this short.
 trivy_op_scan_job_ttl: 2m
 trivy_op_scan_memory_request: "768Mi"
@@ -34,3 +36,9 @@ trivy_op_node_collector_tolerations:
     effect: NoSchedule
 # Export report timestamps without changing the GitOps-managed general KSM.
 trivy_op_report_metrics_image: harbor.example.com/library/trivy-report-metrics:2.17.0-piac49@sha256:7e5903b9e0fe4580cc41f16bfffc23048068f8752d86e26997093006ff7c9ac9
+
+trivy_op_psa_labels:
+  pod-security.kubernetes.io/warn: restricted
+  pod-security.kubernetes.io/warn-version: v1.37
+  pod-security.kubernetes.io/audit: restricted
+  pod-security.kubernetes.io/audit-version: v1.37

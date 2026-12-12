@@ -1,0 +1,12 @@
+---
+- name: Patch external secrets namespace PSA metadata
+  kubernetes.core.k8s:
+    context: "{{ psa_kube_context | default(omit) }}"
+    state: patched
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ external_secrets_namespace }}"
+        labels: "{{ external_secrets_psa_labels }}"
+  tags: [psa_labels]

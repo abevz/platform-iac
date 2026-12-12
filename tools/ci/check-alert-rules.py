@@ -22,9 +22,11 @@ def main():
         (role / "templates/alerts.yml.j2").read_text())
     with tempfile.TemporaryDirectory(prefix="iac-ci-alerts-") as directory:
         path = Path(directory)
-        for name, clusters, enabled in [("full", [cluster], True),
-                                        ("empty", [], True),
-                                        ("disabled", [], False)]:
+        for name, clusters, enabled in [
+            ("full", [cluster], True),
+            ("empty", [], True),
+            ("disabled", [], False),
+        ]:
             variables.update(monitoring_k8s_clusters=clusters,
                              monitoring_k8s_security_alerts_enabled=enabled,
                              monitoring_vault_agent_enabled=enabled)
@@ -32,7 +34,12 @@ def main():
             rules.write_text(template.render(variables))
             subprocess.run(["promtool", "check", "rules", str(rules)], check=True)
         shutil.copy(path / "full.rules.yml", path / "security-alerts.rules.yml")
-        for fixture in ["security_alerts.test.yml", "proxmox_thin_pool_alerts.test.yml"]:
+        agent_rules = path / "agent-delivery-alerts.yml"
+        shutil.copy(role / "files" / agent_rules.name, agent_rules)
+        subprocess.run(["promtool", "check", "rules", str(agent_rules)], check=True)
+        for fixture in ["security_alerts.test.yml", "proxmox_thin_pool_alerts.test.yml",
+                        "host_memory_alerts.test.yml", "receiver_tls_alerts.test.yml",
+                        "monitoring_agent_alerts.test.yml"]:
             shutil.copy(root / "tests" / fixture, path / fixture)
             subprocess.run(["promtool", "test", "rules", fixture], cwd=path,
                            check=True)

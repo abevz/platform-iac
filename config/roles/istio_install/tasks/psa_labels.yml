@@ -1,0 +1,12 @@
+---
+- name: Patch istio namespace PSA metadata
+  kubernetes.core.k8s:
+    context: "{{ psa_kube_context | default(omit) }}"
+    state: patched
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ istio_namespace }}"
+        labels: "{{ istio_psa_labels }}"
+  tags: [psa_labels]
