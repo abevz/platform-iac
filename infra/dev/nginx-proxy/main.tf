@@ -52,9 +52,8 @@ resource "proxmox_virtual_environment_vm" "proxy_vm" {
     iothread     = true
   }
   network_device {
-    bridge      = var.vm_bridge
-    model       = "virtio"
-    mac_address = "BC:24:11:EE:CF:4D"
+    bridge = var.vm_bridge
+    model  = "virtio"
   }
   serial_device {
     device = "socket"
