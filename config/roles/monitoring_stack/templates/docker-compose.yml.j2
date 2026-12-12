@@ -4,15 +4,23 @@ services:
     container_name: monitoring-prometheus
     restart: unless-stopped
     command:
-      - --config.file=/etc/prometheus/prometheus.yml
+      - --config.file=/etc/prometheus/config/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time={{ monitoring_prometheus_retention }}
-      - --web.enable-lifecycle
+{% if monitoring_receiver_enabled %}
+      - --web.listen-address=127.0.0.1:19090
+      - --web.enable-remote-write-receiver
+{% endif %}
+{% if monitoring_web_lan_bind | length > 0 %}
     ports:
-      - "9090:9090"
+      - "{{ monitoring_web_lan_bind }}:9090:9090"
+{% if monitoring_receiver_enabled %}
+      - "{{ monitoring_web_lan_bind }}:9443:9443"
+{% endif %}
+{% endif %}
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./prometheus:/etc/prometheus/config:ro
+      - ./prometheus/k8s-ca:/etc/prometheus/k8s-ca:ro
       - prometheus-data:/prometheus
 {% if monitoring_vault_agent_enabled | default(false) %}
       - ./vault-agent/tokens:/etc/prometheus/k8s-tokens:ro
@@ -20,6 +28,27 @@ services:
     networks:
       - monitoring
 
+{% if monitoring_receiver_enabled %}
+  prometheus-gateway:
+    image: {{ monitoring_receiver_nginx_image }}
+    container_name: monitoring-prometheus-gateway
+    restart: unless-stopped
+    network_mode: service:prometheus
+    depends_on:
+      prometheus:
+        condition: service_started
+        restart: true
+    entrypoint: [nginx, "-g", "daemon off;", "-c", "/receiver/nginx/nginx.conf"]
+    volumes:
+      - ./receiver/nginx:/receiver/nginx:ro
+      - ./receiver/tls:/receiver/tls:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+{% endif %}
   alertmanager:
     image: {{ monitoring_alertmanager_image }}
     container_name: monitoring-alertmanager
@@ -27,11 +56,33 @@ services:
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
+{% if monitoring_web_lan_bind | length > 0 %}
     ports:
-      - "9093:9093"
+      - "{{ monitoring_web_lan_bind }}:9093:9093"
+{% endif %}
     volumes:
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager-data:/alertmanager
+    networks:
+      - monitoring
+
+  loki:
+    image: {{ monitoring_loki_image }}
+    container_name: monitoring-loki
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.0
+    command:
+      - -config.file=/etc/loki/loki.yml
+      - -target=all
+{% if monitoring_loki_lan_bind | length > 0 %}
+    ports:
+      - "{{ monitoring_loki_lan_bind }}:3100:3100"
+{% endif %}
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - ./loki/rules:/etc/loki/rules:ro
+      - {{ monitoring_loki_data_dir }}:/loki
     networks:
       - monitoring
 
@@ -46,6 +97,7 @@ services:
       - GF_SERVER_DOMAIN=grafana.{{ monitoring_domain_resolved }}
       - GF_SERVER_SERVE_FROM_SUB_PATH=false
       - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/lab-host-overview.json
     ports:
       - "3000:3000"
     volumes:
@@ -96,6 +148,9 @@ services:
       - "9115:9115"
     volumes:
       - ./blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+{% if monitoring_receiver_enabled %}
+      - ./receiver/server-ca.pem:/etc/blackbox_exporter/receiver-ca.pem:ro
+{% endif %}
 {% if monitoring_dns_server_resolved | default('') | length > 0 %}
     dns:
       - {{ monitoring_dns_server_resolved }}
@@ -115,6 +170,9 @@ services:
       - ./vault-agent/role-id:/vault/config/role-id:ro
       - ./vault-agent/secret-id:/vault/config/secret-id:ro
       - ./vault-agent/tokens:/vault/tokens
+{% if monitoring_receiver_enabled %}
+      - ./receiver/staging:/vault/receiver
+{% endif %}
 {% if monitoring_dns_server_resolved | default('') | length > 0 %}
     dns:
       - {{ monitoring_dns_server_resolved }}

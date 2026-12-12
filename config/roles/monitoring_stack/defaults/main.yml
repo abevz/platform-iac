@@ -8,13 +8,16 @@ monitoring_compose_project_name: monitoring
 # each env and fills monitoring_k8s_clusters with node IPs.
 monitoring_k8s_environments: []
 monitoring_k8s_clusters: []
+# Supply PEM trust anchors by cluster name for authenticated Kubernetes scrapes.
+monitoring_k8s_ca_pem: {}
 monitoring_k8s_security_alerts_enabled: true
 monitoring_trivy_namespace: trivy-system
 monitoring_trivy_service: trivy-operator
 # Scanner report TTL is 24h; allow six hours for refresh/retry backlog.
 monitoring_trivy_report_max_age_seconds: 108000
+# Give the operator time to rescan after startup before the 30m pending period.
+monitoring_trivy_operator_start_grace_seconds: 9000
 monitoring_k8s_node_exporter_port: 9100
-monitoring_k8s_kube_state_metrics_nodeport: 30080
 # Metrics dropped at scrape time from the k8s endpoints job (regex on __name__).
 # Defaults to the control-plane histogram buckets (~65% of all series in a small lab);
 # their _sum/_count stay. Set to "" to keep everything.
@@ -31,6 +34,7 @@ monitoring_grafana_dashboards:
 monitoring_grafana_datasource_uid: prometheus
 
 monitoring_prometheus_image: prom/prometheus:v2.55.1
+monitoring_loki_image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
 monitoring_grafana_image: grafana/grafana:11.2.0
 monitoring_alertmanager_image: prom/alertmanager:v0.27.0
 monitoring_node_exporter_image: prom/node-exporter:v1.8.2
@@ -38,6 +42,13 @@ monitoring_pve_exporter_image: prompve/prometheus-pve-exporter:latest
 monitoring_blackbox_exporter_image: prom/blackbox-exporter:v0.25.0
 
 monitoring_prometheus_retention: 30d
+monitoring_loki_data_dir: "{{ prometheus_storage_mount | default('/srv/prometheus-data') }}/loki"
+monitoring_loki_retention: 720h
+# Empty bind leaves Prometheus and Alertmanager available only in Compose.
+monitoring_web_lan_bind: ""
+monitoring_web_allowed_sources: []
+monitoring_loki_lan_bind: ""
+monitoring_loki_allowed_sources: []
 monitoring_grafana_admin_user: admin
 monitoring_grafana_admin_password: ""  # Supply the runtime value privately.
 
@@ -85,3 +96,8 @@ monitoring_vault_agent_secret_id: ""
 monitoring_vault_agent_vault_addr: ""
 monitoring_vault_k8s_secrets_path: "kubernetes"
 monitoring_vault_k8s_default_role: "prometheus-external"
+
+# Enable only after the receiver PKI and receiver AppRole policy are in place.
+monitoring_receiver_enabled: false
+monitoring_receiver_authoritative: false
+monitoring_receiver_nginx_image: "nginx/nginx-unprivileged:1.30.9-alpine@sha256:46616058d7d2fc49ef4c690a474cff668ad5a97e161e1e76b71d66a764c24330"

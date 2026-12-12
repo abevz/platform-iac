@@ -1,0 +1,26 @@
+---
+- name: Stage API server hardening files for the approved maintenance window
+  hosts: k8s_master
+  become: true
+  gather_facts: false
+  vars:
+    apiserver_hardening_stage_root: /run/apiserver-hardening-stage
+  tasks:
+    - name: Create root-only staging directory
+      ansible.builtin.file:
+        path: "{{ apiserver_hardening_stage_root }}"
+        owner: root
+        group: root
+        mode: '0700'
+        state: directory
+    - name: Render API server configuration under the staging directory
+      ansible.builtin.include_role:
+        name: k8s_cluster_manager
+        tasks_from: apiserver_hardening
+    - name: Stage the kubeadm hardening fragment for candidate generation
+      ansible.builtin.copy:
+        src: ../roles/k8s_cluster_manager/files/apiserver-hardening-kubeadm.yaml
+        dest: "{{ apiserver_hardening_stage_root }}/kubeadm-hardening.yaml"
+        owner: root
+        group: root
+        mode: '0600'

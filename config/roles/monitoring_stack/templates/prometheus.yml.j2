@@ -3,7 +3,10 @@ global:
   evaluation_interval: 30s
 
 rule_files:
-  - /etc/prometheus/alerts.yml
+  - /etc/prometheus/config/alerts.yml
+{% if monitoring_receiver_authoritative %}
+  - /etc/prometheus/config/agent-delivery-alerts.yml
+{% endif %}
 
 # Without this block rules are evaluated but no notification ever leaves Prometheus
 alerting:
@@ -55,6 +58,7 @@ scrape_configs:
         replacement: pve-exporter:9221
 
 {% for cluster in monitoring_k8s_clusters | default([]) %}
+{% set cluster_uses_agent = monitoring_receiver_authoritative and cluster.name == 'dev-lab-cluster' %}
   - job_name: {{ cluster.name }}-nodes
     static_configs:
       - targets:
@@ -64,22 +68,15 @@ scrape_configs:
         labels:
           cluster: {{ cluster.name }}
 
-  - job_name: {{ cluster.name }}-kube-state-metrics
-    static_configs:
-      - targets:
-          - "{{ cluster.node_ips[0] }}:{{ monitoring_k8s_kube_state_metrics_nodeport | default(30080) }}"
-        labels:
-          cluster: {{ cluster.name }}
-
 {% if cluster.vault_k8s_role is defined and cluster.api_server is defined %}
-{% if monitoring_k8s_security_alerts_enabled | default(false) %}
+{% if not cluster_uses_agent and (monitoring_k8s_security_alerts_enabled | default(false)) %}
   # Dedicated service proxy target, using the existing Vault-managed K8s token.
   - job_name: {{ cluster.name }}-trivy
     scheme: https
     metrics_path: /api/v1/namespaces/{{ monitoring_trivy_namespace }}/services/{{ monitoring_trivy_service }}:metrics/proxy/metrics
     bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
     tls_config:
-      insecure_skip_verify: true
+      ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     static_configs:
       - targets: ["{{ cluster.api_server }}:6443"]
         labels:
@@ -90,7 +87,7 @@ scrape_configs:
     metrics_path: /api/v1/namespaces/{{ monitoring_trivy_namespace }}/services/trivy-report-metrics:metrics/proxy/metrics
     bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
     tls_config:
-      insecure_skip_verify: true
+      ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     static_configs:
       - targets: ["{{ cluster.api_server }}:6443"]
         labels:
@@ -103,19 +100,24 @@ scrape_configs:
         api_server: https://{{ cluster.api_server }}:6443
         bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
         tls_config:
-          insecure_skip_verify: true
+          ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     scheme: https
     tls_config:
-      insecure_skip_verify: true
+      ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
+    metrics_path: /metrics
     relabel_configs:
-      - source_labels: [__meta_kubernetes_node_name]
-        action: replace
-        regex: (.+)
-        replacement: /api/v1/nodes/$1/proxy/metrics
-        target_label: __metrics_path__
-      - target_label: __address__
-        replacement: {{ cluster.api_server }}:6443
+      - source_labels: [__meta_kubernetes_node_address_InternalIP]
+        action: keep
+        regex: .+
+      - source_labels: [__meta_kubernetes_node_address_InternalIP]
+        regex: ([^:]+)
+        target_label: __address__
+        replacement: $1:10250
+      - source_labels: [__meta_kubernetes_node_address_InternalIP]
+        regex: (.+:.+)
+        target_label: __address__
+        replacement: '[$1]:10250'
       - target_label: cluster
         replacement: {{ cluster.name }}
 
@@ -125,32 +127,38 @@ scrape_configs:
         api_server: https://{{ cluster.api_server }}:6443
         bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
         tls_config:
-          insecure_skip_verify: true
+          ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     scheme: https
     tls_config:
-      insecure_skip_verify: true
+      ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
+    metrics_path: /metrics/cadvisor
     relabel_configs:
-      - source_labels: [__meta_kubernetes_node_name]
-        action: replace
-        regex: (.+)
-        replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
-        target_label: __metrics_path__
-      - target_label: __address__
-        replacement: {{ cluster.api_server }}:6443
+      - source_labels: [__meta_kubernetes_node_address_InternalIP]
+        action: keep
+        regex: .+
+      - source_labels: [__meta_kubernetes_node_address_InternalIP]
+        regex: ([^:]+)
+        target_label: __address__
+        replacement: $1:10250
+      - source_labels: [__meta_kubernetes_node_address_InternalIP]
+        regex: (.+:.+)
+        target_label: __address__
+        replacement: '[$1]:10250'
       - target_label: cluster
         replacement: {{ cluster.name }}
 
+{% if not cluster_uses_agent %}
   - job_name: {{ cluster.name }}-k8s-pods
     kubernetes_sd_configs:
       - role: pod
         api_server: https://{{ cluster.api_server }}:6443
         bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
         tls_config:
-          insecure_skip_verify: true
+          ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     scheme: https
     tls_config:
-      insecure_skip_verify: true
+      ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
@@ -179,16 +187,40 @@ scrape_configs:
       - target_label: cluster
         replacement: {{ cluster.name }}
 
+{% endif %}
   - job_name: {{ cluster.name }}-k8s-endpoints
+{% if cluster_uses_agent %}
+    # These three legacy identities have always scraped the API server's own /metrics.
+    scheme: https
+    bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
+    tls_config:
+      ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
+    static_configs:
+      - targets: ["{{ cluster.api_server }}:6443"]
+        labels:
+          cluster: {{ cluster.name }}
+          namespace: falco
+          service: falco-falcosidekick
+      - targets: ["{{ cluster.api_server }}:6443"]
+        labels:
+          cluster: {{ cluster.name }}
+          namespace: monitoring
+          service: prometheus-node-exporter
+      - targets: ["{{ cluster.api_server }}:6443"]
+        labels:
+          cluster: {{ cluster.name }}
+          namespace: monitoring
+          service: kube-state-metrics
+{% else %}
     kubernetes_sd_configs:
       - role: endpoints
         api_server: https://{{ cluster.api_server }}:6443
         bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
         tls_config:
-          insecure_skip_verify: true
+          ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     scheme: https
     tls_config:
-      insecure_skip_verify: true
+      ca_file: /etc/prometheus/k8s-ca/{{ cluster.name }}.crt
     bearer_token_file: /etc/prometheus/k8s-tokens/{{ cluster.name }}.token
     relabel_configs:
       - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
@@ -216,6 +248,7 @@ scrape_configs:
         target_label: service
       - target_label: cluster
         replacement: {{ cluster.name }}
+{% endif %}
 {% if monitoring_k8s_drop_metrics_regex | default('') | length > 0 %}
     # High-cardinality control-plane histograms: buckets dropped, _sum/_count kept
     metric_relabel_configs:
@@ -229,6 +262,10 @@ scrape_configs:
   - job_name: alertmanager
     static_configs:
       - targets: ["alertmanager:9093"]
+
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
 
 {% if monitoring_jenkins_metrics_target_resolved | default('') | length > 0 %}
   - job_name: jenkins
@@ -304,3 +341,15 @@ scrape_configs:
         replacement: "lab-host.{{ monitoring_domain_resolved }}:8006"
       - target_label: __address__
         replacement: blackbox-exporter:9115
+
+{% if monitoring_receiver_enabled %}
+  - job_name: blackbox-receiver-tls
+    metrics_path: /probe
+    params:
+      module: ["receiver_tls_handshake"]
+      target: ["prometheus:9443"]
+    static_configs:
+      - targets: ["blackbox-exporter:9115"]
+        labels:
+          instance: "{{ monitoring_web_lan_bind }}:9443"
+{% endif %}

@@ -2,7 +2,7 @@ rule_files:
 - security-alerts.rules.yml
 evaluation_interval: 30s
 tests:
-- name: growth deduplicates images, waits 15m and holds recovery for 30m
+- name: sustained findings growth deduplicates images and holds recovery for 30m
   interval: 1m
   input_series:
   - series: trivy_image_vulnerabilities{cluster="lab",namespace="one",image_repository="a",image_digest="sha256:a",severity="Critical"}
@@ -19,7 +19,7 @@ tests:
     eval_time: 23h
     exp_samples: []
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
-    eval_time: 24h15m
+    eval_time: 25h
     exp_samples:
     - labels: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing",cluster="lab",source="trivy",severity="critical"}
       value: 1
@@ -35,23 +35,26 @@ tests:
     eval_time: 24h
     exp_samples: []
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
-    eval_time: 24h14m
+    eval_time: 24h59m
     exp_samples: []
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
     eval_time: 48h29m
     exp_samples:
     - labels: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing",cluster="lab",source="trivy",severity="critical"}
       value: 1
-- name: image count growth at unchanged finding total
+- name: sustained image count growth at unchanged finding total
   interval: 1m
   input_series:
   - series: trivy_image_vulnerabilities{cluster="lab",image_repository="a",severity="Critical"}
-    values: 2+0x1439 1+0x30
+    values: 2+0x1439 1+0x60
   - series: trivy_image_vulnerabilities{cluster="lab",image_repository="b",severity="Critical"}
-    values: 0+0x1439 1+0x30
+    values: 0+0x1439 1+0x60
   promql_expr_test:
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
-    eval_time: 24h15m
+    eval_time: 24h59m
+    exp_samples: []
+  - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
+    eval_time: 25h
     exp_samples:
     - labels: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing",cluster="lab",source="trivy",severity="critical"}
       value: 1
@@ -59,14 +62,14 @@ tests:
   interval: 1m
   input_series:
   - series: trivy_image_vulnerabilities{cluster="zero",severity="Critical"}
-    values: 0+0x1441
+    values: 0+0x1500
   - series: trivy_image_vulnerabilities{cluster="less",severity="Critical"}
-    values: 3+0x1439 2+0x1
+    values: 3+0x1439 2+0x60
   - series: trivy_image_vulnerabilities{cluster="new",severity="Critical"}
-    values: _x1439 5+0x1
+    values: _x1439 5+0x60
   promql_expr_test:
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
-    eval_time: 24h
+    eval_time: 25h
     exp_samples: []
   - expr: ALERTS{alertname=~"TrivyCriticalVulnerabilities|TrivyHighVulnerabilities"}
     eval_time: 24h
@@ -154,27 +157,26 @@ tests:
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
     eval_time: 25h15m
     exp_samples: []
-- name: a brief real increase is retained by the hourly peak
+- name: ten-minute findings spike, fifty-minute images spike and equal levels do not fire
   interval: 1m
   input_series:
-  - series: trivy:critical_findings:sum{cluster="lab"}
-    values: 68+0x1439 69 68+0x120
+  - series: trivy:critical_findings:sum{cluster="short"}
+    values: 68+0x1439 69+0x9 68+0x120
+  - series: trivy:critical_images:sum{cluster="sub-hour"}
+    values: 25+0x1439 26+0x49 25+0x120
+  - series: trivy:critical_findings:sum{cluster="equal"}
+    values: 68+0x1560
+  - series: trivy:critical_images:sum{cluster="equal"}
+    values: 25+0x1560
   promql_expr_test:
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
-    eval_time: 24h14m
+    eval_time: 24h15m
     exp_samples: []
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
-    eval_time: 24h15m
-    exp_samples:
-    - labels: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing",cluster="lab",source="trivy",severity="critical"}
-      value: 1
+    eval_time: 24h49m
+    exp_samples: []
   - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
-    eval_time: 25h29m
-    exp_samples:
-    - labels: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing",cluster="lab",source="trivy",severity="critical"}
-      value: 1
-  - expr: ALERTS{alertname="TrivyCriticalGrowth",alertstate="firing"}
-    eval_time: 25h31m
+    eval_time: 25h
     exp_samples: []
 - name: deleted failed Job holds warning and repeated failures extend it
   interval: 1m
@@ -349,6 +351,76 @@ tests:
   - expr: ALERTS{alertname="TrivyImageScanStale",alertstate="firing"}
     eval_time: 40m
     exp_samples: []
+- name: operator startup delays stale-image warning and lets fresh scans catch up
+  interval: 1m
+  input_series:
+  # Start at fixture minute 1 so the operator has a positive UNIX timestamp.
+  - series: kube_pod_container_state_started{cluster="dev-lab-cluster",namespace="trivy-system",pod="operator",container="trivy-operator"}
+    values: _ 60+0x189
+  - series: kube_pod_container_status_running{cluster="dev-lab-cluster",namespace="trivy-system",pod="operator",container="trivy-operator"}
+    values: _ 1+0x189
+  - series: trivy:running_images:info{cluster="dev-lab-cluster",namespace="app",image="example:v1",image_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    values: _ 1+0x189
+  - series: trivy:running_images:info{cluster="dev-lab-cluster",namespace="app",image="example:v2",image_digest="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+    values: _ 1+0x189
+  - series: trivy_report_updated_timestamp_seconds{cluster="dev-lab-cluster",image_digest="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",report="fresh-during-grace"}
+    values: -109000+0x90 5460+0x99
+  promql_expr_test:
+  - expr: ALERTS{alertname="TrivyImageScanStale"}
+    eval_time: 31m  # 30m after startup
+    exp_samples: []
+  - expr: ALERTS{alertname="TrivyImageScanStale"}
+    eval_time: 2h1m  # 2h after startup
+    exp_samples: []
+  - expr: ALERTS{alertname="TrivyImageScanStale",alertstate="firing"}
+    eval_time: 3h  # 2h59m after startup
+    exp_samples: []
+  - expr: ALERTS{alertname="TrivyImageScanStale",alertstate="firing"}
+    eval_time: 3h1m  # 3h after startup
+    exp_samples:
+    - labels: ALERTS{alertname="TrivyImageScanStale",alertstate="firing",cluster="dev-lab-cluster",namespace="app",image="example:v1",image_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",source="trivy",severity="warning"}
+      value: 1
+- name: long-running operator keeps normal stale warning even with a newer stopped operator
+  interval: 1m
+  input_series:
+  # Introduce the running image when the operator has already been up for over 3h.
+  - series: kube_pod_container_state_started{cluster="dev-lab-cluster",namespace="trivy-system",pod="operator",container="trivy-operator"}
+    values: _ 60+0x219
+  - series: kube_pod_container_status_running{cluster="dev-lab-cluster",namespace="trivy-system",pod="operator",container="trivy-operator"}
+    values: _ 1+0x219
+  - series: kube_pod_container_state_started{cluster="dev-lab-cluster",namespace="trivy-system",pod="stopped-operator",container="trivy-operator"}
+    values: _x190 11400+0x30
+  - series: kube_pod_container_status_running{cluster="dev-lab-cluster",namespace="trivy-system",pod="stopped-operator",container="trivy-operator"}
+    values: _x190 0+0x30
+  - series: trivy:running_images:info{cluster="dev-lab-cluster",namespace="app",image="example:v1",image_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    values: _x190 1+0x30
+  promql_expr_test:
+  - expr: ALERTS{alertname="TrivyImageScanStale",alertstate="firing"}
+    eval_time: 3h39m
+    exp_samples: []
+  - expr: ALERTS{alertname="TrivyImageScanStale",alertstate="firing"}
+    eval_time: 3h40m
+    exp_samples:
+    - labels: ALERTS{alertname="TrivyImageScanStale",alertstate="firing",cluster="dev-lab-cluster",namespace="app",image="example:v1",image_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",source="trivy",severity="warning"}
+      value: 1
+- name: another cluster's operator startup does not suppress stale-image warning
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_state_started{cluster="another-cluster",namespace="trivy-system",pod="operator",container="trivy-operator"}
+    values: _ 60+0x30
+  - series: kube_pod_container_status_running{cluster="another-cluster",namespace="trivy-system",pod="operator",container="trivy-operator"}
+    values: _ 1+0x30
+  - series: trivy:running_images:info{cluster="dev-lab-cluster",namespace="app",image="example:v1",image_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    values: _ 1+0x30
+  promql_expr_test:
+  - expr: ALERTS{alertname="TrivyImageScanStale",alertstate="firing"}
+    eval_time: 30m
+    exp_samples: []
+  - expr: ALERTS{alertname="TrivyImageScanStale",alertstate="firing"}
+    eval_time: 31m
+    exp_samples:
+    - labels: ALERTS{alertname="TrivyImageScanStale",alertstate="firing",cluster="dev-lab-cluster",namespace="app",image="example:v1",image_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",source="trivy",severity="warning"}
+      value: 1
 - name: running image extraction excludes stopped containers and normalizes digest
   interval: 1m
   input_series:
@@ -700,4 +772,125 @@ tests:
     eval_time: 3m
     exp_samples:
     - labels: 'ALERTS{alertname="VaultSealedOrUnavailable",alertstate="firing",instance="https://vault.example.test/v1/sys/health?standbyok=true",job="vault-health",severity="critical"}'
+      value: 1
+- name: kubelet serving certificate TTL fires per node after an hour strictly below 30 days
+  interval: 1m
+  input_series:
+  - series: kubelet_certificate_manager_server_ttl_seconds{job="dev-lab-cluster-kubelet",cluster="dev-lab-cluster",instance="first-node"}
+    values: 2505600+0x61
+  - series: kubelet_certificate_manager_server_ttl_seconds{job="dev-lab-cluster-kubelet",cluster="dev-lab-cluster",instance="second-node"}
+    values: 2419200+0x61
+  - series: kubelet_certificate_manager_server_ttl_seconds{job="dev-lab-cluster-kubelet",cluster="dev-lab-cluster",instance="at-threshold"}
+    values: 2592000+0x61
+  - series: kubelet_certificate_manager_server_ttl_seconds{job="dev-lab-cluster-kubelet",cluster="dev-lab-cluster",instance="healthy-node"}
+    values: 2678400+0x61
+  promql_expr_test:
+  - expr: ALERTS{alertname="KubeletServingCertExpiringSoon",alertstate="firing"}
+    eval_time: 59m
+    exp_samples: []
+  - expr: ALERTS{alertname="KubeletServingCertExpiringSoon",alertstate="firing"}
+    eval_time: 1h
+    exp_samples:
+    - labels: ALERTS{alertname="KubeletServingCertExpiringSoon",alertstate="firing",cluster="dev-lab-cluster",instance="first-node",job="dev-lab-cluster-kubelet",severity="warning"}
+      value: 1
+    - labels: ALERTS{alertname="KubeletServingCertExpiringSoon",alertstate="firing",cluster="dev-lab-cluster",instance="second-node",job="dev-lab-cluster-kubelet",severity="warning"}
+      value: 1
+
+- name: only serving CSRs pending for more than an hour warn
+  interval: 1m
+  input_series:
+  - series: kube_certificatesigningrequest_created{cluster="lab",certificatesigningrequest="pending",signer_name="kubernetes.io/kubelet-serving"}
+    values: 60+0x65
+  - series: kube_certificatesigningrequest_condition{cluster="lab",certificatesigningrequest="pending",signer_name="kubernetes.io/kubelet-serving",condition="approved"}
+    values: 0+0x65
+  - series: kube_certificatesigningrequest_condition{cluster="other-lab",certificatesigningrequest="pending",signer_name="kubernetes.io/kubelet-serving",condition="approved"}
+    values: 1+0x65
+  - series: kube_certificatesigningrequest_created{cluster="lab",certificatesigningrequest="approved",signer_name="kubernetes.io/kubelet-serving"}
+    values: 60+0x65
+  - series: kube_certificatesigningrequest_condition{cluster="lab",certificatesigningrequest="approved",signer_name="kubernetes.io/kubelet-serving",condition="approved"}
+    values: 1+0x65
+  - series: kube_certificatesigningrequest_created{cluster="lab",certificatesigningrequest="denied",signer_name="kubernetes.io/kubelet-serving"}
+    values: 60+0x65
+  - series: kube_certificatesigningrequest_condition{cluster="lab",certificatesigningrequest="denied",signer_name="kubernetes.io/kubelet-serving",condition="denied"}
+    values: 1+0x65
+  - series: kube_certificatesigningrequest_created{cluster="lab",certificatesigningrequest="recent",signer_name="kubernetes.io/kubelet-serving"}
+    values: _x60 3600+0x5
+  - series: kube_certificatesigningrequest_created{cluster="lab",certificatesigningrequest="client",signer_name="kubernetes.io/kube-apiserver-client-kubelet"}
+    values: 60+0x65
+  promql_expr_test:
+  - expr: ALERTS{alertname="KubeletServingCSRPending",alertstate="firing"}
+    eval_time: 1h1m
+    exp_samples: []
+  - expr: ALERTS{alertname="KubeletServingCSRPending",alertstate="firing"}
+    eval_time: 1h2m
+    exp_samples:
+    - labels: ALERTS{alertname="KubeletServingCSRPending",alertstate="firing",cluster="lab",certificatesigningrequest="pending",signer_name="kubernetes.io/kubelet-serving",severity="warning"}
+      value: 1
+- name: LokiDown fires for sustained scrape failure and resolves on recovery
+  interval: 1m
+  input_series:
+  - series: up{job="loki",instance="loki:3100"}
+    values: 1 0+0x5 1+0x2
+  promql_expr_test:
+  - expr: ALERTS{alertname="LokiDown",alertstate="firing"}
+    eval_time: 5m
+    exp_samples: []
+  - expr: ALERTS{alertname="LokiDown",alertstate="firing"}
+    eval_time: 6m
+    exp_samples:
+    - labels: ALERTS{alertname="LokiDown",alertstate="firing",job="loki",instance="loki:3100",severity="warning"}
+      value: 1
+  - expr: ALERTS{alertname="LokiDown",alertstate="firing"}
+    eval_time: 7m
+    exp_samples: []
+- name: LokiDown fires when the scrape target is absent
+  interval: 1m
+  promql_expr_test:
+  - expr: ALERTS{alertname="LokiDown",alertstate="firing"}
+    eval_time: 4m
+    exp_samples: []
+  - expr: ALERTS{alertname="LokiDown",alertstate="firing"}
+    eval_time: 5m
+    exp_samples:
+    - labels: ALERTS{alertname="LokiDown",alertstate="firing",job="loki",severity="warning"}
+      value: 1
+- name: Alertmanager alerts ignore agent self-scrapes
+  interval: 1m
+  input_series:
+  - series: prometheus_notifications_alertmanagers_discovered{job="prometheus",instance="localhost:9090"}
+    values: 1+0x12
+  - series: prometheus_notifications_alertmanagers_discovered{job="dev-lab-cluster-prometheus-agent",instance="127.0.0.1:9090"}
+    values: 0+0x12
+  - series: prometheus_notifications_errors_total{job="prometheus",instance="localhost:9090"}
+    values: 0+0x12
+  - series: prometheus_notifications_errors_total{job="dev-lab-cluster-prometheus-agent",instance="127.0.0.1:9090"}
+    values: 0+1x12
+  promql_expr_test:
+  - expr: ALERTS{alertname="PrometheusNotConnectedToAlertmanager",alertstate="firing"}
+    eval_time: 12m
+    exp_samples: []
+  - expr: ALERTS{alertname="PrometheusNotificationsFailing",alertstate="firing"}
+    eval_time: 12m
+    exp_samples: []
+- name: Alertmanager alerts fire for the production Prometheus
+  interval: 1m
+  input_series:
+  - series: prometheus_notifications_alertmanagers_discovered{job="prometheus",instance="localhost:9090"}
+    values: 0+0x12
+  - series: prometheus_notifications_alertmanagers_discovered{job="dev-lab-cluster-prometheus-agent",instance="127.0.0.1:9090"}
+    values: 0+0x12
+  - series: prometheus_notifications_errors_total{job="prometheus",instance="localhost:9090"}
+    values: 0+1x12
+  - series: prometheus_notifications_errors_total{job="dev-lab-cluster-prometheus-agent",instance="127.0.0.1:9090"}
+    values: 0+1x12
+  promql_expr_test:
+  - expr: ALERTS{alertname="PrometheusNotConnectedToAlertmanager",alertstate="firing"}
+    eval_time: 12m
+    exp_samples:
+    - labels: ALERTS{alertname="PrometheusNotConnectedToAlertmanager",alertstate="firing",job="prometheus",instance="localhost:9090",severity="critical"}
+      value: 1
+  - expr: ALERTS{alertname="PrometheusNotificationsFailing",alertstate="firing"}
+    eval_time: 12m
+    exp_samples:
+    - labels: ALERTS{alertname="PrometheusNotificationsFailing",alertstate="firing",job="prometheus",instance="localhost:9090",severity="warning"}
       value: 1

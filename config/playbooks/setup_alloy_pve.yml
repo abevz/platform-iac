@@ -1,0 +1,6 @@
+---
+- name: Configure journal forwarding on the Proxmox host
+  hosts: proxmox_nodes
+  become: true
+  roles:
+    - role: alloy_agent

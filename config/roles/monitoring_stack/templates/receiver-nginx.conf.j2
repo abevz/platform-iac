@@ -1,0 +1,50 @@
+pid /tmp/nginx.pid;
+error_log /dev/stderr warn;
+
+events {}
+
+http {
+    client_body_temp_path /tmp/client-body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+    log_format read_paths escape=json '{"method":"$request_method","path":"$uri","status":$status}';
+    map $request_method:$uri $read_request {
+        default 0;
+        ~^(GET|HEAD): 1;
+        ~^POST:/api/v1/(query|query_range|format_query|series|labels|read)$ 1;
+    }
+
+    server {
+        listen 9090;
+        access_log /dev/stdout read_paths;
+
+        location ~ ^/(api/v[0-9]+/(write|admin|otlp)(/|$)|-/(reload|quit)(/|$)) {
+            return 403;
+        }
+        location / {
+            if ($read_request = 0) { return 405; }
+            proxy_pass http://127.0.0.1:19090/;
+        }
+    }
+
+    server {
+        listen 9443 ssl;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_certificate /receiver/tls/current/cert.pem;
+        ssl_certificate_key /receiver/tls/current/key.pem;
+        ssl_client_certificate /receiver/tls/client-ca.pem;
+        ssl_verify_client on;
+        client_max_body_size 4m;
+        access_log off;
+
+        location = /api/v1/write {
+            if ($request_method != POST) { return 405; }
+            proxy_pass http://127.0.0.1:19090/api/v1/write;
+        }
+        location / {
+            return 404;
+        }
+    }
+}

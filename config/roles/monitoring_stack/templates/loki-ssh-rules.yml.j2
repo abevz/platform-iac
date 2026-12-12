@@ -1,0 +1,19 @@
+{% raw %}
+groups:
+  - name: ssh-authentication
+    rules:
+      - alert: SSHBruteForce
+        expr: |
+          sum by (host) (
+            count_over_time(
+              {job="journal", unit=~"ssh.service|sshd.service"}
+              |~ "(?i)(failed password|invalid user|authentication failure)" [10m]
+            )
+          ) > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Repeated SSH authentication failures on {{ $labels.host }}
+          description: The system journal recorded {{ $value }} matching SSH failure messages in 10 minutes.
+{% endraw %}

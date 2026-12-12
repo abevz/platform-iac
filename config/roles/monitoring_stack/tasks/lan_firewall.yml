@@ -1,0 +1,74 @@
+---
+- name: Require a local IPv4 bind and a nonempty /32 allowlist
+  ansible.builtin.assert:
+    that:
+      - monitoring_lan_service.bind in ansible_facts.all_ipv4_addresses
+      - monitoring_lan_service.sources | length > 0
+      - monitoring_lan_service.sources | reject('match', monitoring_ipv4_host_pattern) | list | length == 0
+    fail_msg: Monitoring LAN access requires a local IPv4 address and explicit IPv4 /32 sources.
+  vars:
+    monitoring_ipv4_host_pattern: '^(?:{{ monitoring_ipv4_octet }}\.){3}{{ monitoring_ipv4_octet }}/32\Z'
+    monitoring_ipv4_octet: '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+
+- name: Find the interface holding the monitoring bind address
+  ansible.builtin.command:
+    argv: [ip, -j, -4, address, show, to, "{{ monitoring_lan_service.bind }}/32"]
+  register: monitoring_lan_addresses
+  changed_when: false
+
+- name: Require one interface for the monitoring LAN bind
+  ansible.builtin.assert:
+    that: monitoring_lan_addresses.stdout | from_json | length == 1
+    fail_msg: The monitoring LAN address must be assigned to exactly one interface.
+
+- name: Install the monitoring firewall script
+  ansible.builtin.template:
+    src: lan-firewall.sh.j2
+    dest: "{{ monitoring_install_dir }}/{{ monitoring_lan_service.name }}-lan-firewall"
+    owner: root
+    group: root
+    mode: "0750"
+    validate: /bin/bash -n %s
+  vars:
+    monitoring_lan_interface: "{{ (monitoring_lan_addresses.stdout | from_json)[0].ifname }}"
+  become: true
+
+- name: Apply and verify monitoring LAN filtering
+  ansible.builtin.command:
+    argv: ["{{ monitoring_install_dir }}/{{ monitoring_lan_service.name }}-lan-firewall", apply]
+  register: monitoring_lan_firewall
+  changed_when: monitoring_lan_firewall.stdout == 'changed'
+  become: true
+
+- name: Verify the running Docker firewall uses DOCKER-USER
+  ansible.builtin.command:
+    argv: [iptables, -w, -C, FORWARD, -j, DOCKER-USER]
+  changed_when: false
+  become: true
+
+- name: Ensure the Docker service drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Restore monitoring LAN filtering before Docker starts
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker.service.d/{{ monitoring_lan_service.name }}-lan-firewall.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStartPre={{ monitoring_install_dir }}/{{ monitoring_lan_service.name }}-lan-firewall apply
+  register: monitoring_lan_unit
+  become: true
+
+- name: Reload Docker service metadata
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: monitoring_lan_unit.changed
+  become: true

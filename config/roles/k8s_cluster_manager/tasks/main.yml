@@ -16,6 +16,10 @@
         filter: ansible_hostname,ansible_fqdn
       register: hostname_facts
 
+    - name: Prepare API server files before kubeadm init
+      ansible.builtin.import_tasks: apiserver_hardening.yml
+      when: not kubeconfig_exists.stat.exists
+
     - name: Create kubeadm configuration file with DNS hostname support
       ansible.builtin.template:
         dest: /tmp/kubeadm-config.yaml
@@ -24,7 +28,7 @@
       when: not kubeconfig_exists.stat.exists
 
     - name: Initialize Kubernetes cluster with custom configuration
-      ansible.builtin.command: kubeadm init --config=/tmp/kubeadm-config.yaml
+      ansible.builtin.command: kubeadm init --config=/tmp/kubeadm-config.yaml --skip-phases=addon/kube-proxy
       register: kubeadm_init_result
       when: not kubeconfig_exists.stat.exists
       changed_when: true
@@ -181,3 +185,7 @@
                 } | to_json | b64encode
               }}
       loop: "{{ target_namespaces }}"
+
+- name: Apply namespace PSA metadata
+  ansible.builtin.import_tasks: psa_labels.yml
+  when: inventory_hostname in groups["k8s_master"]

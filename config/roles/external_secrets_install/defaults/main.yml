@@ -6,3 +6,9 @@ external_secrets_chart_ref: "external-secrets/external-secrets"
 external_secrets_helm_repo_url: "https://charts.external-secrets.io"
 external_secrets_install_crds: true
 external_secrets_wait_timeout: "5m"
+
+external_secrets_psa_labels:
+  pod-security.kubernetes.io/warn: restricted
+  pod-security.kubernetes.io/warn-version: v1.37
+  pod-security.kubernetes.io/audit: restricted
+  pod-security.kubernetes.io/audit-version: v1.37

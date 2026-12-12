@@ -41,7 +41,16 @@
     - monitoring_vault_agent_enabled | default(false)
     - monitoring_vault_k8s_default_role | default('') | length > 0
 
+- name: Require the receiver boundary and discovery token for the authoritative handoff
+  ansible.builtin.assert:
+    that:
+      - monitoring_receiver_enabled | bool
+      - monitoring_vault_agent_enabled | bool
+      - monitoring_k8s_clusters | selectattr('name', 'equalto', 'dev-lab-cluster') | selectattr('vault_k8s_role', 'defined') | length == 1
+  when: monitoring_receiver_authoritative | bool
+
 - name: Resolve monitoring secrets from flat or nested vars
+  no_log: true
   ansible.builtin.set_fact:
     monitoring_domain_resolved: >-
       {{ (platform_domains | default({})).primary
@@ -110,8 +119,7 @@
       {{ (monitoring_blackbox_targets_resolved | default([]))
          if (monitoring_blackbox_targets_resolved | default([]) | length > 0)
          else [
-           'https://grafana.' ~ monitoring_domain_resolved ~ '/login',
-           'https://lab-host.' ~ monitoring_domain_resolved
+           'https://grafana.' ~ monitoring_domain_resolved ~ '/login'
          ] }}
 
 - name: Add Jenkins URL to effective blackbox targets when configured
@@ -177,9 +185,14 @@
     group: root
     mode: "{{ item.mode }}"
   loop:
-    - { path: "{{ monitoring_install_dir }}", mode: "0755" }
+    # Docker mounts individual files and subdirectories below this host-only path.
+    - { path: "{{ monitoring_install_dir }}", mode: "0700" }
     - { path: "{{ monitoring_install_dir }}/prometheus", mode: "0755" }
+    - { path: "{{ monitoring_install_dir }}/prometheus/k8s-ca", mode: "0755" }
     - { path: "{{ monitoring_install_dir }}/alertmanager", mode: "0755" }
+    - { path: "{{ monitoring_install_dir }}/loki", mode: "0755" }
+    - { path: "{{ monitoring_install_dir }}/loki/rules", mode: "0755" }
+    - { path: "{{ monitoring_install_dir }}/loki/rules/fake", mode: "0755" }
     - { path: "{{ monitoring_install_dir }}/grafana", mode: "0755" }
     - { path: "{{ monitoring_install_dir }}/grafana/provisioning", mode: "0755" }
     - { path: "{{ monitoring_install_dir }}/grafana/provisioning/datasources", mode: "0755" }
@@ -187,6 +200,15 @@
     - { path: "{{ monitoring_install_dir }}/grafana/dashboards", mode: "0755" }
     - { path: "{{ monitoring_install_dir }}/pve-exporter", mode: "0750" }
     - { path: "{{ monitoring_install_dir }}/blackbox", mode: "0755" }
+  become: true
+
+- name: Ensure the Loki data directory exists on the data disk
+  ansible.builtin.file:
+    path: "{{ monitoring_loki_data_dir }}"
+    state: directory
+    owner: "10001"
+    group: "10001"
+    mode: "0750"
   become: true
 
 - name: Ensure Vault Agent directory exists
@@ -214,15 +236,20 @@
     src: vault-agent.hcl.j2
     dest: "{{ monitoring_install_dir }}/vault-agent/agent.hcl"
     mode: "0644"
+  register: monitoring_vault_agent_config
   notify: Restart monitoring stack
   become: true
   when: monitoring_vault_agent_enabled | default(false)
 
+# Vault's entrypoint drops to 100:1000 before reading these read-only file mounts.
 - name: Write Vault Agent AppRole role-id
   ansible.builtin.copy:
     dest: "{{ monitoring_install_dir }}/vault-agent/role-id"
     content: "{{ monitoring_vault_agent_role_id_resolved }}"
-    mode: "0644"
+    owner: "100"
+    group: "1000"
+    mode: "0400"
+  diff: false
   notify: Restart monitoring stack
   become: true
   no_log: true
@@ -232,18 +259,37 @@
   ansible.builtin.copy:
     dest: "{{ monitoring_install_dir }}/vault-agent/secret-id"
     content: "{{ monitoring_vault_agent_secret_id_resolved }}"
-    mode: "0644"
+    owner: "100"
+    group: "1000"
+    mode: "0400"
+  diff: false
   notify: Restart monitoring stack
   become: true
   no_log: true
   when: monitoring_vault_agent_enabled | default(false)
+
+- name: Install public Kubernetes scrape CA certificates
+  ansible.builtin.copy:
+    content: "{{ monitoring_k8s_ca_pem[item.name] }}"
+    dest: "{{ monitoring_install_dir }}/prometheus/k8s-ca/{{ item.name }}.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ monitoring_k8s_clusters }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - item.vault_k8s_role is defined
+    - item.api_server is defined
+  notify: Reload Prometheus rules and config
+  become: true
 
 - name: Render Prometheus config
   ansible.builtin.template:
     src: prometheus.yml.j2
     dest: "{{ monitoring_install_dir }}/prometheus/prometheus.yml"
     mode: "0644"
-  notify: Restart monitoring stack
+  notify: Reload Prometheus rules and config
   become: true
 
 - name: Render alert rules
@@ -251,14 +297,28 @@
     src: alerts.yml.j2
     dest: "{{ monitoring_install_dir }}/prometheus/alerts.yml"
     mode: "0644"
-  notify: Restart monitoring stack
+  notify: Reload Prometheus rules and config
   become: true
+
+- name: Install agent delivery rules for the handoff
+  ansible.builtin.copy:
+    src: agent-delivery-alerts.yml
+    dest: "{{ monitoring_install_dir }}/prometheus/agent-delivery-alerts.yml"
+    mode: "0644"
+  notify: Reload Prometheus rules and config
+  become: true
+  when: monitoring_receiver_enabled | bool
 
 - name: Render Alertmanager config
   ansible.builtin.template:
     src: alertmanager.yml.j2
     dest: "{{ monitoring_install_dir }}/alertmanager/alertmanager.yml"
-    mode: "0644"
+    owner: root
+    # The read-only file mount is consumed by nobody (65534:65534).
+    group: "65534"
+    mode: "0640"
+  no_log: true
+  diff: false
   notify: Restart monitoring stack
   become: true
 
@@ -276,6 +336,21 @@
     dest: "{{ monitoring_install_dir }}/blackbox/blackbox.yml"
     mode: "0644"
   notify: Restart monitoring stack
+  become: true
+
+- name: Render Loki config
+  ansible.builtin.template:
+    src: loki.yml.j2
+    dest: "{{ monitoring_install_dir }}/loki/loki.yml"
+    mode: "0644"
+  notify: Restart monitoring stack
+  become: true
+
+- name: Render Loki SSH alert rules
+  ansible.builtin.template:
+    src: loki-ssh-rules.yml.j2
+    dest: "{{ monitoring_install_dir }}/loki/rules/fake/ssh.yml"
+    mode: "0644"
   become: true
 
 - name: Render Grafana datasource provisioning
@@ -363,13 +438,81 @@
   notify: Restart monitoring stack
   become: true
 
+- name: Protect monitoring LAN ports before publication
+  ansible.builtin.include_tasks: lan_firewall.yml
+  loop: "{{ monitoring_lan_services }}"
+  loop_control:
+    loop_var: monitoring_lan_service
+    label: "{{ monitoring_lan_service.name }}"
+  when: monitoring_lan_service.bind | length > 0
+
+- name: Prepare the monitoring receiver
+  ansible.builtin.include_tasks: receiver.yml
+  when: monitoring_receiver_enabled | bool
+
 - name: Render monitoring docker compose file
   ansible.builtin.template:
     src: docker-compose.yml.j2
     dest: "{{ monitoring_install_dir }}/docker-compose.yml"
-    mode: "0644"
-  notify: Restart monitoring stack
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
   become: true
+
+- name: Obtain and validate the receiver certificate before starting NGINX
+  when: monitoring_receiver_enabled | bool
+  become: true
+  block:
+    - name: Start Vault Agent with the receiver template
+      community.docker.docker_compose_v2:
+        project_src: "{{ monitoring_install_dir }}"
+        project_name: "{{ monitoring_compose_project_name }}"
+        services: [vault-agent]
+        dependencies: false
+        recreate: "{{ 'always' if monitoring_vault_agent_config.changed else 'auto' }}"
+        state: present
+
+    - name: Wait for Vault Agent to render the private receiver bundle
+      ansible.builtin.wait_for:
+        path: "{{ monitoring_install_dir }}/receiver/staging/bundle.pem"
+        timeout: 120
+
+    - name: Validate and publish the receiver certificate
+      ansible.builtin.systemd_service:
+        name: monitoring-receiver-certificate.service
+        daemon_reload: true
+        state: started
+
+    - name: Watch for future receiver certificate rotations
+      ansible.builtin.systemd_service:
+        name: monitoring-receiver-certificate.path
+        enabled: true
+        state: started
+
+- name: Detect a previously enabled receiver
+  ansible.builtin.stat:
+    path: /etc/systemd/system/monitoring-receiver-certificate.path
+  register: monitoring_receiver_path_unit
+  when: not (monitoring_receiver_enabled | bool)
+
+- name: Close the receiver before restoring the direct frontend
+  when:
+    - not (monitoring_receiver_enabled | bool)
+    - monitoring_receiver_path_unit.stat.exists
+  become: true
+  block:
+    - name: Stop the receiver certificate watcher
+      ansible.builtin.systemd_service:
+        name: monitoring-receiver-certificate.path
+        enabled: false
+        state: stopped
+
+    - name: Remove the receiver gateway
+      community.docker.docker_container:
+        name: monitoring-prometheus-gateway
+        state: absent
 
 - name: Deploy monitoring stack
   community.docker.docker_compose_v2:
@@ -377,6 +520,14 @@
     project_name: "{{ monitoring_compose_project_name }}"
     state: present
   become: true
+
+- name: Remove monitoring LAN rules after unpublishing ports
+  ansible.builtin.include_tasks: lan_firewall_remove.yml
+  loop: "{{ monitoring_lan_services }}"
+  loop_control:
+    loop_var: monitoring_lan_service
+    label: "{{ monitoring_lan_service.name }}"
+  when: monitoring_lan_service.bind | length == 0
 
 - name: Flush handlers to apply config updates
   ansible.builtin.meta: flush_handlers

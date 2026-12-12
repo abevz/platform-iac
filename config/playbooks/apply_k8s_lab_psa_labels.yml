@@ -1,0 +1,48 @@
+---
+- name: Patch platform-owned namespace Pod Security labels on lab-cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    psa_kube_context: lab-cluster
+  tasks:
+    - name: Load k8s cluster manager PSA labels
+      ansible.builtin.import_role:
+        name: k8s_cluster_manager
+        tasks_from: psa_labels
+    - name: Load cilium install helm PSA labels
+      ansible.builtin.import_role:
+        name: cilium_install_helm
+        tasks_from: psa_labels
+    - name: Load argocd install PSA labels
+      ansible.builtin.import_role:
+        name: argocd_install
+        tasks_from: psa_labels
+    - name: Load cert manager install PSA labels
+      ansible.builtin.import_role:
+        name: cert_manager_install
+        tasks_from: psa_labels
+    - name: Load external secrets install PSA labels
+      ansible.builtin.import_role:
+        name: external_secrets_install
+        tasks_from: psa_labels
+    - name: Load trivy operator deploy PSA labels
+      ansible.builtin.import_role:
+        name: trivy_operator_deploy
+        tasks_from: psa_labels
+    - name: Load bom install PSA labels
+      ansible.builtin.import_role:
+        name: bom_install
+        tasks_from: psa_labels
+    - name: Load falco install helm PSA labels
+      ansible.builtin.import_role:
+        name: falco_install_helm
+        tasks_from: psa_labels
+    - name: Load kube bench run PSA labels
+      ansible.builtin.import_role:
+        name: kube_bench_run
+        tasks_from: psa_labels
+    - name: Load istio install PSA labels
+      ansible.builtin.import_role:
+        name: istio_install
+        tasks_from: psa_labels

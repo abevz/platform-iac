@@ -1,0 +1,41 @@
+---
+extraArgs:
+  - name: audit-policy-file
+    value: /etc/kubernetes/audit/policy.yaml
+  - name: audit-log-path
+    value: /var/log/kubernetes/audit/audit.log
+  - name: audit-log-maxsize
+    value: "64"
+  - name: audit-log-maxbackup
+    value: "7"
+  - name: audit-log-maxage
+    value: "1"
+  - name: audit-log-format
+    value: json
+  - name: encryption-provider-config
+    value: /etc/kubernetes/enc/encryption-config.yaml
+  - name: encryption-provider-config-automatic-reload
+    value: "false"
+  - name: admission-control-config-file
+    value: /etc/kubernetes/admission/admission-config.yaml
+extraVolumes:
+  - name: audit-policy
+    hostPath: /etc/kubernetes/audit/policy.yaml
+    mountPath: /etc/kubernetes/audit/policy.yaml
+    readOnly: true
+    pathType: File
+  - name: audit-log
+    hostPath: /var/log/kubernetes/audit
+    mountPath: /var/log/kubernetes/audit
+    readOnly: false
+    pathType: DirectoryOrCreate
+  - name: secret-encryption
+    hostPath: /etc/kubernetes/enc/encryption-config.yaml
+    mountPath: /etc/kubernetes/enc/encryption-config.yaml
+    readOnly: true
+    pathType: File
+  - name: admission-config
+    hostPath: /etc/kubernetes/admission/admission-config.yaml
+    mountPath: /etc/kubernetes/admission/admission-config.yaml
+    readOnly: true
+    pathType: File

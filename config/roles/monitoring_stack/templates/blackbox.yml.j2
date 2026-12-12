@@ -33,3 +33,15 @@ modules:
       tls_config:
         min_version: TLS12
         server_name: "lab-host.{{ monitoring_domain_resolved }}"
+{% if monitoring_receiver_enabled %}
+  receiver_tls_handshake:
+    prober: tcp
+    timeout: 10s
+    tcp:
+      preferred_ip_protocol: ip4
+      tls: true
+      tls_config:
+        min_version: TLS12
+        ca_file: /etc/blackbox_exporter/receiver-ca.pem
+        server_name: "{{ monitoring_web_lan_bind }}"
+{% endif %}

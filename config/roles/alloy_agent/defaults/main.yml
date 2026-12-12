@@ -1,0 +1,4 @@
+---
+alloy_agent_version: "1.22.0-1"
+alloy_agent_loki_url: http://192.0.2.108:3100/loki/api/v1/push
+alloy_agent_pihole_log_path: ""

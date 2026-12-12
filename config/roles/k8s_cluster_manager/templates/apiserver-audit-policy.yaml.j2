@@ -1,0 +1,68 @@
+---
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+  - level: None
+    resources:
+      - group: coordination.k8s.io
+        resources: [leases]
+      - group: events.k8s.io
+        resources: [events]
+      - group: ""
+        resources: [events]
+      - group: authorization.k8s.io
+        resources: [selfsubjectaccessreviews, selfsubjectrulesreviews]
+  - level: None
+    nonResourceURLs: [/healthz*, /livez*, /readyz*, /version, /openapi*]
+  - level: None
+    users: [system:serviceaccount:monitoring:prometheus-external]
+    verbs: [get, list, watch]
+    resources:
+      - group: ""
+        resources: [pods/proxy, nodes/proxy]
+  # Suppress only the controllers' own report maintenance and leader locks.
+  - level: None
+    users: [system:serviceaccount:kyverno:kyverno-reports-controller]
+    resources:
+      - group: reports.kyverno.io
+        resources: [ephemeralreports]
+      - group: wgpolicyk8s.io
+        resources: [policyreports]
+  - level: None
+    users: [system:serviceaccount:istio-system:istiod-1-32-0]
+    verbs: [get, update]
+    namespaces: [istio-system]
+    resources:
+      - group: ""
+        resources: [configmaps]
+        resourceNames: [istio-leader, istio-namespace-controller-election, istio-ip-autoallocate]
+  # First match wins. Keep sensitive resources and interactive sessions visible
+  # even when the caller belongs to a class whose routine reads are omitted.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: [secrets, configmaps, serviceaccounts/token]
+      - group: authentication.k8s.io
+        resources: [tokenreviews]
+  - level: RequestResponse
+    verbs: [create, update, patch, delete]
+    resources:
+      - group: rbac.authorization.k8s.io
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: [pods/exec, pods/attach, pods/portforward]
+  - level: None
+    userGroups: [system:nodes, system:serviceaccounts, system:unauthenticated]
+    verbs: [get, list, watch]
+  - level: None
+    users: [system:kube-controller-manager, system:kube-scheduler, system:kube-proxy, system:apiserver]
+    verbs: [get, list, watch]
+  - level: Metadata
+    verbs: [create, update, patch, delete, deletecollection, connect, proxy]
+  # Audit users are exact matches. Record remaining reads at Metadata so an
+  # unfamiliar principal is still visible without recording request bodies.
+  - level: Metadata
+    verbs: [get, list, watch]
+  - level: None

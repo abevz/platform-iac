@@ -1,0 +1,13 @@
+---
+- name: Patch k8s cluster namespace PSA metadata
+  kubernetes.core.k8s:
+    context: "{{ psa_kube_context | default(omit) }}"
+    state: patched
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata: "{{ item }}"
+  loop: "{{ k8s_cluster_psa_namespaces }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [psa_labels]

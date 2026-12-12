@@ -1,0 +1,8 @@
+---
+- name: Configure Pi-hole DNS log forwarding
+  hosts: pihole_servers
+  become: true
+  roles:
+    - role: alloy_agent
+      vars:
+        alloy_agent_pihole_log_path: /var/log/pihole/pihole.log

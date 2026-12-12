@@ -1,0 +1,13 @@
+---
+- name: Patch kube bench namespace PSA metadata
+  kubernetes.core.k8s:
+    context: "{{ psa_kube_context | default(kube_bench_context) }}"
+    state: patched
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ kube_bench_namespace }}"
+        labels: "{{ kube_bench_psa_labels }}"
+        annotations: "{{ kube_bench_psa_annotations }}"
+  tags: [psa_labels]

@@ -1,0 +1,12 @@
+---
+- name: Patch bom namespace PSA metadata
+  kubernetes.core.k8s:
+    context: "{{ psa_kube_context | default(omit) }}"
+    state: patched
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ bom_namespace }}"
+        labels: "{{ bom_psa_labels }}"
+  tags: [psa_labels]

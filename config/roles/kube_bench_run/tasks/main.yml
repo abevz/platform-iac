@@ -38,6 +38,9 @@
     name: "{{ kube_bench_namespace }}"
     state: present
 
+- name: Apply namespace PSA metadata
+  ansible.builtin.import_tasks: psa_labels.yml
+
 - name: Submit one CIS Job per node
   kubernetes.core.k8s:
     context: "{{ kube_bench_context }}"

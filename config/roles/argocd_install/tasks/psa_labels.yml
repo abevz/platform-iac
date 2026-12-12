@@ -1,0 +1,12 @@
+---
+- name: Patch argocd namespace PSA metadata
+  kubernetes.core.k8s:
+    context: "{{ psa_kube_context | default(omit) }}"
+    state: patched
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ argocd_namespace }}"
+        labels: "{{ argocd_psa_labels }}"
+  tags: [psa_labels]

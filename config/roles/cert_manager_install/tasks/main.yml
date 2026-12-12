@@ -72,3 +72,7 @@
 - name: Display result
   ansible.builtin.debug:
     msg: "cert-manager ({{ addon_state }}) complete."
+
+- name: Apply namespace PSA metadata
+  ansible.builtin.import_tasks: psa_labels.yml
+  when: addon_state == "present"

@@ -1,0 +1,43 @@
+---
+- name: Validate SOPS secretbox key as canonical base64 for 32 bytes
+  ansible.builtin.assert:
+    that:
+      - k8s_apiserver_secretbox_key is defined
+      - k8s_apiserver_secretbox_key is match('^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$')
+  no_log: true
+
+- name: Create private API server configuration and audit directories
+  ansible.builtin.file:
+    path: "{{ apiserver_hardening_stage_root | default('') }}{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop:
+    - /etc/kubernetes/audit
+    - /etc/kubernetes/enc
+    - /etc/kubernetes/admission
+    - /var/log/kubernetes/audit
+
+- name: Render API server audit and admission configuration
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ apiserver_hardening_stage_root | default('') }}{{ item.path }}"
+    owner: root
+    group: root
+    mode: '0600'
+  loop:
+    - src: apiserver-audit-policy.yaml.j2
+      path: /etc/kubernetes/audit/policy.yaml
+    - src: apiserver-admission-config.yaml.j2
+      path: /etc/kubernetes/admission/admission-config.yaml
+
+- name: Render private API server encryption configuration
+  ansible.builtin.template:
+    src: apiserver-encryption-config.yaml.j2
+    dest: "{{ apiserver_hardening_stage_root | default('') }}/etc/kubernetes/enc/encryption-config.yaml"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  diff: false

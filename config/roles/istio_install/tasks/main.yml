@@ -1,5 +1,12 @@
 # /config/roles/istio_install/tasks/main.yml
 ---
+- name: Block legacy Istio default-profile operations
+  ansible.builtin.fail:
+    msg: >-
+      Legacy default-profile operations are disabled by default.
+      Use the declarative revision manifests under config/istio/revisions/.
+  when: not (istio_allow_legacy_default_install | bool)
+
 - name: Set target Istio version
   ansible.builtin.set_fact:
     istio_target_version: >-
@@ -85,3 +92,7 @@
 - name: Display result
   ansible.builtin.debug:
     msg: "Istio ({{ addon_state }}) complete."
+
+- name: Apply namespace PSA metadata
+  ansible.builtin.import_tasks: psa_labels.yml
+  when: addon_state == "present"

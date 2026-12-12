@@ -1,0 +1,19 @@
+---
+monitoring_lan_services:
+  - name: loki
+    port: 3100
+    bind: "{{ monitoring_loki_lan_bind }}"
+    sources: "{{ monitoring_loki_allowed_sources }}"
+  - name: prometheus
+    port: 9090
+    bind: "{{ monitoring_web_lan_bind }}"
+    sources: "{{ monitoring_web_allowed_sources }}"
+  - name: alertmanager
+    port: 9093
+    bind: "{{ monitoring_web_lan_bind }}"
+    sources: "{{ monitoring_web_allowed_sources }}"
+  - name: receiver
+    container: monitoring-prometheus
+    port: 9443
+    bind: "{{ monitoring_web_lan_bind if monitoring_receiver_enabled else '' }}"
+    sources: "{{ monitoring_web_allowed_sources }}"

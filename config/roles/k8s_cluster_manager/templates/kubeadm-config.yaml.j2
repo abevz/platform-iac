@@ -1,3 +1,4 @@
+{% set hardening = lookup('ansible.builtin.file', 'apiserver-hardening-kubeadm.yaml') | from_yaml %}
 ---
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
@@ -11,11 +12,19 @@ nodeRegistration:
 ---
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
+proxy:
+  disabled: true
 # FIX: Forced version formatting.
 # Preserve the configured full patch version, for example "1.37.1".
 kubernetesVersion: "v{{ kubernetes_version | replace('v', '') }}{{ '.0' if kubernetes_version | split('.') | length < 3 else '' }}"
 controlPlaneEndpoint: "{{ ansible_fqdn }}:6443"
 apiServer:
+  extraArgs:
+    - name: kubelet-certificate-authority
+      value: "{{ k8s_apiserver_kubelet_ca_file }}"
+{{ hardening.extraArgs | to_nice_yaml(indent=2, sort_keys=false) | indent(4, first=true) }}
+  extraVolumes:
+{{ hardening.extraVolumes | to_nice_yaml(indent=2, sort_keys=false) | indent(4, first=true) }}
   certSANs:
   - {{ ansible_default_ipv4.address }}
   - {{ ansible_hostname }}

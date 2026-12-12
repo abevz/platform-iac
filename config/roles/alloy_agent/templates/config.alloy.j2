@@ -1,0 +1,50 @@
+{% if alloy_agent_pihole_log_path | length > 0 %}
+loki.source.file "pihole" {
+  targets = [{
+    __path__ = {{ alloy_agent_pihole_log_path | to_json }},
+    host     = {{ ansible_facts.hostname | to_json }},
+    job      = "pihole",
+  }]
+  tail_from_end = true
+  forward_to    = [loki.relabel.pihole.receiver]
+}
+
+loki.relabel "pihole" {
+  forward_to = [loki.write.central.receiver]
+
+  rule {
+    action = "labelkeep"
+    regex  = "host|job"
+  }
+}
+
+{% endif %}
+discovery.relabel "journal" {
+  targets = []
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+
+  rule {
+    source_labels = ["__journal_priority_keyword"]
+    target_label  = "level"
+  }
+}
+
+loki.source.journal "system" {
+  max_age       = "12h"
+  relabel_rules = discovery.relabel.journal.rules
+  forward_to    = [loki.write.central.receiver]
+  labels = {
+    host = {{ ansible_facts.hostname | to_json }},
+    job  = "journal",
+  }
+}
+
+loki.write "central" {
+  endpoint {
+    url = {{ alloy_agent_loki_url | to_json }}
+  }
+}
