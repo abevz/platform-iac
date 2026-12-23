@@ -151,7 +151,7 @@
   tags: [security]
 
   roles:
-    # Deploy Falco (DaemonSet via Helm)
+    # Install Falco as a host package on the control plane
     - role: falco_install_package
 
     # Install Trivy CLI on master node (for scanning)
